@@ -49,6 +49,8 @@ type Config struct {
 	Workdir string
 	// DoneHideAfter is how long a task stays in sight in Done before the board hides it. Zero: never.
 	DoneHideAfter time.Duration
+	// Mouse lets the terminal board take the mouse: a click on a task id in a task's detail opens it.
+	Mouse bool
 }
 
 func xdg(env, fallback string) string {
@@ -117,6 +119,7 @@ type file struct {
 	Theme          *string           `toml:"theme"`
 	Workdir        *string           `toml:"workdir"`
 	DoneHideAfter  any               `toml:"done_hide_after"`
+	Mouse          *bool             `toml:"mouse"`
 }
 
 // Load reads the config file at path, or at Path() when path is empty. A missing file is not an error.
@@ -166,6 +169,7 @@ func Load(path string) (*Config, error) {
 		if cfg.DoneHideAfter, err = duration("done_hide_after", raw.DoneHideAfter, cfg.DoneHideAfter); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
+		set(&cfg.Mouse, raw.Mouse)
 	}
 	if theme := os.Getenv("HC_THEME"); theme != "" {
 		cfg.Theme = theme
