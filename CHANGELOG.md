@@ -14,6 +14,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 - `hc ls`, `hc show`, the terminal board and the other commands drop the control characters of titles and of what agents wrote, which could rewrite your terminal or set its clipboard; newlines and tabs stay
 - `hc reply`, and the updates a coordinator gets from its tasks, type no control character into a session: one could end the paste early and send the rest as keys
 - the board's state, `~/.local/state/headcoach`, its database, log and handoffs are readable by you only; the daemon closes them when it starts, they were open to the other accounts of the computer
+- no other website can show the web board inside its own page to lure a click, and the board loads no image from another site, such as one an agent's markdown names
 
 ## [1.3.0] - 2026-11-28
 
