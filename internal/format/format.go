@@ -125,6 +125,15 @@ func PinMark(t *api.Task) string {
 	return ""
 }
 
+// MasterMark is what the title of the master, the task you talk to by voice, starts with, after its pin
+// mark. Empty for any other task.
+func MasterMark(t *api.Task) string {
+	if t.MasterAt > 0 {
+		return "◆ "
+	}
+	return ""
+}
+
 // Row is one line of the tree: a task, or one of its child rows.
 type Row struct {
 	Task  *api.Task

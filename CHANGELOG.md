@@ -4,6 +4,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- one task can be the master, the task you talk to by voice: `hc master <task>` sets it, `hc master off` takes it off, the board and `hc ls` mark it ◆, the web board tags it `master`, and a `/clear` keeps it on the session
+
 ## [1.3.0] - 2026-11-28
 
 Go back to a session you were in with one key: inside a session, `Ctrl-^` jumps to the last one and `Ctrl-\` lists the last ten, and `tab` lists them on the board. A `/clear` now starts a fresh task, deleting a task takes the tasks it drives along, and the web board shows where each session runs and takes the terminal board's themes.

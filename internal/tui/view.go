@@ -284,7 +284,7 @@ func rowCells(row format.Row) []cell {
 	if persona == "" {
 		persona, personaStyle = "-", dim
 	}
-	title := format.PinMark(t) + board.Clip(t.Title, 60)
+	title := format.PinMark(t) + format.MasterMark(t) + board.Clip(t.Title, 60)
 	if format.Closed(t) {
 		title += " (closed)"
 	}

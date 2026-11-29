@@ -190,6 +190,9 @@ func (s *Server) Handler() http.Handler {
 		value, err := s.reset(r)
 		respond(w, value, err)
 	})
+	locked("GET /api/master", s.getMaster)
+	locked("PUT /api/master", s.setMaster)
+	locked("DELETE /api/master", s.clearMaster)
 	locked("GET /api/tasks/{id}/screen", s.screen)
 	locked("POST /api/tasks/{id}/keys", s.keys)
 	locked("POST /api/tasks/{id}/focus", s.focus)
@@ -722,6 +725,9 @@ func (s *Server) view(task *store.Task, detail bool) (*api.Task, error) {
 	if task.PinnedAt > 0 {
 		tags = append(tags, "pinned")
 	}
+	if task.MasterAt > 0 {
+		tags = append(tags, "master")
+	}
 	out := &api.Task{
 		Task:        *task,
 		Short:       board.Short(task.ID),
@@ -732,6 +738,7 @@ func (s *Server) view(task *store.Task, detail bool) (*api.Task, error) {
 		Idle:        int(now - task.UpdatedAt),
 		CanReply:    !isDialog(task),
 		Pinned:      task.PinnedAt > 0,
+		Master:      task.MasterAt > 0,
 		TimerLeft:   timerLeft(task, now),
 		DeleteLeft:  left(task.DeleteAt, now),
 		Tags:        tags,
