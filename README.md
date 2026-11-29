@@ -295,6 +295,7 @@ Then:
 - the phone keeps a token in a cookie; the daemon keeps only its hash
 - on a phone the board is one list grouped by state, `Needs me` first, and a task opens full screen with the reply box and the keys for its question above the keyboard
 - `hc devices` lists the paired devices, `hc devices rm phone` unpairs one
+- a device that does not reach the board for 90 days is unpaired on its own, and needs a new code
 - hooks and pairing stay on the computer: a paired device cannot pair another
 - a paired app can enter a session in the board's tmux, or in Herdr, the way `a` does on the terminal board: `GET /api/tasks/<id>/attach` runs `tmux attach`, or `herdr agent attach`, on the computer and streams it over a WebSocket
 - leaving from the phone, or losing the connection, detaches: the session keeps running
