@@ -30,9 +30,10 @@ type fakeTmux struct {
 	installed    bool
 	fail         string
 	screen       string
-	screens      []string // what the terminal shows next, one after each key press or text typed
-	onKeys       func()   // runs once, at the next key press
-	sent         []string // "pane|text|socket"
+	screens      []string          // what the terminal shows next, one after each key press or text typed
+	onKeys       func()            // runs once, at the next key press
+	sent         []string          // "pane|text|socket"
+	onSend       func(text string) // what the session does with a message typed into it
 	focused      []string
 	renamed      []string // "pane|name"
 	killed       []string // "pane|socket"
@@ -72,6 +73,9 @@ func (f *fakeTmux) RenameWindow(pane, name, socket string) {
 func (f *fakeTmux) SendText(pane, text, socket string) error {
 	if f.fail == "" {
 		f.sent = append(f.sent, pane+"|"+text+"|"+socket)
+		if f.onSend != nil {
+			f.onSend(text)
+		}
 	}
 	return f.err()
 }
@@ -141,10 +145,11 @@ type fakeHerdr struct {
 	agents   map[string]map[string]herdr.Agent // by socket, then by pane
 	fail     string
 	screen   string
-	screens  []string // what the pane shows next, one after each key press
-	prompted []string // "pane|text|socket"
-	pressed  []string // "pane|keys|socket"
-	focused  []string // "pane|socket"
+	screens  []string          // what the pane shows next, one after each key press
+	prompted []string          // "pane|text|socket"
+	onPrompt func(text string) // what the agent does with a message given to it
+	pressed  []string          // "pane|keys|socket"
+	focused  []string          // "pane|socket"
 }
 
 func (f *fakeHerdr) Agents(socket string) map[string]herdr.Agent { return f.agents[socket] }
@@ -163,6 +168,9 @@ func (f *fakeHerdr) Prompt(pane, text, socket string) error {
 		return errors.New(f.fail)
 	}
 	f.prompted = append(f.prompted, pane+"|"+text+"|"+socket)
+	if f.onPrompt != nil {
+		f.onPrompt(text)
+	}
 	return nil
 }
 

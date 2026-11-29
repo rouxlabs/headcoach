@@ -51,6 +51,7 @@ func (s *Server) setMaster(r *http.Request) (any, error) {
 	if err := s.st.SetMaster(task.ID); err != nil {
 		return nil, err
 	}
+	s.followMaster() // what it says from now on, not what it said before
 	return s.getMaster(r)
 }
 
@@ -62,6 +63,7 @@ func (s *Server) clearMaster(r *http.Request) (any, error) {
 	if err := s.st.ClearMaster(); err != nil {
 		return nil, err
 	}
+	s.followMaster()
 	return map[string]any{"task": nil}, nil
 }
 

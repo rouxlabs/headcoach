@@ -59,6 +59,19 @@ func Caller() map[string]string {
 	return headers
 }
 
+// identify adds what every request to the daemon carries: who runs the command, and the token. The
+// stream of what the master says goes through it too.
+func (c *Client) identify(req *http.Request) {
+	for name, value := range Caller() {
+		req.Header.Set(name, value)
+	}
+	// Read on each request: a daemon started after this client writes the file then. It goes to this
+	// computer's daemon only: another one, through its tailscale serve, must not learn it.
+	if token := config.ReadToken(); token != "" && loopback(req.URL.Hostname()) {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+}
+
 // New returns a client for the daemon at url.
 func New(url string) *Client { return &Client{URL: strings.TrimRight(url, "/")} }
 
@@ -80,14 +93,7 @@ func (c *Client) CallFor(timeout time.Duration, method, path string, in, out any
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	for name, value := range Caller() {
-		req.Header.Set(name, value)
-	}
-	// Read on each request: a daemon started after this client writes the file then. It goes to this
-	// computer's daemon only: another one, through its tailscale serve, must not learn it.
-	if token := config.ReadToken(); token != "" && loopback(req.URL.Hostname()) {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
+	c.identify(req)
 	resp, err := (&http.Client{Timeout: timeout}).Do(req)
 	if err != nil {
 		if ne := net.Error(nil); errors.As(err, &ne) && ne.Timeout() {
