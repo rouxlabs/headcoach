@@ -117,6 +117,9 @@ type Server struct {
 	attachCheck time.Duration
 	// clearWait is how long a reset waits for the cleared session to come back before it briefs it.
 	clearWait time.Duration
+	// talk follows what the master says; talkPing is how often a stream of it says it is alive.
+	talk     *talkHub
+	talkPing time.Duration
 
 	mu            sync.Mutex
 	lastReconcile float64
@@ -127,7 +130,7 @@ type Server struct {
 func New(cfg *config.Config, st *store.Store, tm Tmux) *Server {
 	return &Server{cfg: cfg, st: st, board: board.New(st, cfg), tmux: tm, Herdr: &herdr.Client{}, Ask: ask.Run,
 		Log: transcript.Log, AttachProcess: attachProcess, attachCheck: attachCheck, Inspect: review.InspectCached,
-		PRState: review.StateOf, clearWait: 15 * time.Second}
+		PRState: review.StateOf, clearWait: 15 * time.Second, talk: newTalkHub(), talkPing: 15 * time.Second}
 }
 
 // httpError is an error with the status the client should get.
@@ -190,6 +193,9 @@ func (s *Server) Handler() http.Handler {
 		value, err := s.reset(r)
 		respond(w, value, err)
 	})
+	// Talking types at once and answers 202; the stream of what the master says lasts until you leave.
+	mux.HandleFunc("POST /api/talk", s.postTalk)
+	mux.HandleFunc("GET /api/talk/events", s.talkEvents)
 	locked("GET /api/master", s.getMaster)
 	locked("PUT /api/master", s.setMaster)
 	locked("DELETE /api/master", s.clearMaster)
@@ -992,6 +998,7 @@ func (s *Server) hook(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.talkHook(payload, taskID)
 	if taskID == "" {
 		return map[string]any{"task": nil}, nil
 	}

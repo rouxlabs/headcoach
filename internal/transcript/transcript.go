@@ -46,7 +46,9 @@ type Turn struct {
 	// From is who sent a turn of yours that the board typed for another agent, as its label names
 	// it: "coordinator 1a2b3c4d", "task 1a2b3c4d", "an agent" or "hc". Empty for your own words.
 	From string `json:"from,omitempty"`
-	HTML string `json:"html,omitempty"` // the text rendered from Markdown, for agent turns
+	// Voice says a turn of yours is what you said by voice: its text comes without the label.
+	Voice bool   `json:"voice,omitempty"`
+	HTML  string `json:"html,omitempty"` // the text rendered from Markdown, for agent turns
 	// Skipped counts the turns left out after this one, see Window.
 	Skipped int `json:"skipped,omitempty"`
 }
@@ -210,6 +212,9 @@ func yours(content json.RawMessage) []Turn {
 	}
 	if text == "" || isNoise(text) {
 		return nil
+	}
+	if said, voice := strings.CutPrefix(text, board.VoiceLabel); voice {
+		return []Turn{{Who: "you", Text: clip(said), Voice: true}}
 	}
 	return []Turn{{Who: "you", Text: clip(text)}}
 }

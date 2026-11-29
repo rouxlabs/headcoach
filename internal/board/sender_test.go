@@ -55,6 +55,7 @@ func TestSaid(t *testing.T) {
 		"[from coordinator 1a2b3c4d] stop\nnow":     "From coordinator 1a2b3c4d: stop",
 		"/reviewer [from task 1a2b3c4d] the branch": "From task 1a2b3c4d: /reviewer the branch",
 		"[from hc] child updates":                   "From hc: child updates",
+		"[voice] how are we doing":                  "You (voice): how are we doing",
 	} {
 		if got := Said(text); got != want {
 			t.Errorf("Said(%q) = %q, want %q", text, got, want)

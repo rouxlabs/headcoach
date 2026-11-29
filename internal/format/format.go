@@ -228,9 +228,13 @@ func Branch(row Row) string {
 	return "├─"
 }
 
-// Who names the author of a log turn in five characters at most: you, agent, tool, or for a message
-// the board typed for another agent, the kind of sender its label names: coord, task, other or hc.
+// Who names the author of a log turn in five characters at most: you, voice for what you said by
+// voice, agent, tool, or for a message the board typed for another agent, the kind of sender its label
+// names: coord, task, other or hc.
 func Who(t transcript.Turn) string {
+	if t.Voice {
+		return "voice"
+	}
 	if t.From != "" {
 		switch strings.Fields(t.From)[0] {
 		case "coordinator":
