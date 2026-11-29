@@ -1,28 +1,50 @@
 name: release
 
 # A pushed v* tag becomes a GitHub release: the binaries, their SHA-256 sums, and the notes of that
-# version in CHANGELOG.md.
+# version in CHANGELOG.md. The build runs the tagged code with a read-only token; only the publish
+# job, which runs none of it, can write. Actions are pinned by commit.
 on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - run: make check
-      - run: make dist VERSION=${{ github.ref_name }}
+      - run: make dist VERSION="$TAG"
       - name: Notes
-        run: scripts/changelog.sh ${{ github.ref_name }} > notes.md
+        run: scripts/changelog.sh "$TAG" > dist/notes.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist
+          path: dist
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/hc-* dist/SHA256SUMS --title "headcoach $TAG" --notes-file notes.md --verify-tag
+        run: gh release create "$TAG" dist/hc-* dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "headcoach $TAG" --notes-file dist/notes.md --verify-tag
