@@ -10,6 +10,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 - from a session, `hc reply` sends a slash command, such as `/clear` or `/deploy now`, only to the tasks that session drives: it would run as if you typed it, label or not; `/compact` still goes to any session, and `hc new` and a schedule take a command followed by words, which carry the label
 - a schedule that another session adds or changes starts each run with that session's label, as `hc new` does, so the run never takes the prompt for your words
 - `hc keys` from inside a session works only on the tasks that session drives, at any depth: keys carry no label and could answer another session's permission prompt; `hc reply` still goes between any two tasks, and your own keys go anywhere. From a session, `hc reset`, `hc link` and `hc unlink` act only on its own task or one it drives
+- `hc ask` runs Claude Code with no tools and no MCP server: a transcript may hold text written to steer an agent; a Claude Code too old for that says to run `claude update`
 
 ## [1.3.0] - 2026-11-28
 

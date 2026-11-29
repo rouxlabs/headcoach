@@ -110,7 +110,7 @@ Then:
 - `hc new -s "<prompt>"` starts a session in the current directory
 - `hc attach <id>` enters a session
 - `hc switch` lists the tasks you entered, the latest first, and enters the one you pick
-- `hc ask <id> ["<question>"]` answers a question about a session, or summarises it
+- `hc ask <id> ["<question>"]` answers a question about a session, or summarises it, from a run of Claude Code with no tools and no MCP server
 - `hc reply <id> "<text>"` sends a message to a session; from another session, it says who sent it, see [Coordinators](#coordinators)
 - on a question, `hc reply` types the answer in its "Type something" option and submits it; a dialog without one refuses it
 - a dialog of several questions takes one reply per question, then its own submit step: `hc keys <id> Enter`

@@ -61,16 +61,16 @@ func BuildPrompt(task *store.Task, log []transcript.Turn, question string) strin
 	}
 	return "Below is the recent transcript of a Claude Code session, seen from the outside. " +
 		"Answer the question about it. Be brief and concrete, plain text, no preamble. " +
-		"Use only what the transcript shows, and say so when it does not show the answer. " +
-		"Do not use tools.\n\n" +
+		"Use only what the transcript shows, and say so when it does not show the answer.\n\n" +
 		"Task: " + task.Title + "\nState: " + task.State + "\nLatest activity: " + latest + "\n\n" +
 		"<transcript>\n" + strings.Join(lines, "\n\n") + "\n</transcript>\n\n" +
 		"Question: " + question
 }
 
 // Command is the shell command of one print-mode run. The launcher may carry its own environment or flags.
+// The run has no tools and no MCP server: a transcript may carry text written to steer an agent.
 func Command(launcher, model string) string {
-	command := launcher + " -p --no-session-persistence"
+	command := launcher + " -p --no-session-persistence --tools '' --strict-mcp-config"
 	if model != "" {
 		command += " --model " + sh.Quote(model)
 	}
@@ -118,6 +118,9 @@ func Run(launcher, model, prompt, cwd string) (string, error) {
 		}
 		if detail == "" {
 			detail = "no output"
+		}
+		if strings.Contains(detail, "--tools") || strings.Contains(detail, "--strict-mcp-config") {
+			return "", errors.New("This Claude Code cannot run without tools, which hc ask needs: update it with claude update")
 		}
 		lines := strings.Split(detail, "\n")
 		return "", fmt.Errorf("Claude Code could not answer: %s", lines[len(lines)-1])
