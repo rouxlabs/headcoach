@@ -82,6 +82,17 @@ func newFixture(t *testing.T) *fixture {
 		"CLAUDECODE", "CLAUDE_CODE_SESSION_ID"} {
 		t.Setenv(name, "")
 	}
+	// No test reaches the service manager of the computer it runs on: hc service would replace its daemon.
+	bin := filepath.Join(tmp, "bin")
+	for _, name := range []string{"launchctl", "systemctl"} {
+		if err := os.MkdirAll(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
