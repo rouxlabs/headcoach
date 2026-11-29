@@ -221,6 +221,7 @@ Then:
 - REVIEWER is the verdict of the task's last reviewer sub-agent: one that loaded `/reviewer`, or of a type such as `code-reviewer`
 - DELIVERY is how the change ships, from what the task did, whatever the rule it followed
 - a pull or merge request the task opened, or mentions on a branch, shows as `PR #12`, with its state when `gh` or `glab` is installed
+- it must belong to the project of the task's git remote, or, without a remote, live on github.com or gitlab.com
 - commits on the default branch show what is left to push, or `pushed`
 - changes not committed yet show `uncommitted`; files git does not track do not count
 - commits on another branch with no pull request show `no PR yet`
