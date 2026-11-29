@@ -17,7 +17,7 @@ type sender struct {
 
 // caller tells who sent a request, from what the client says about where it runs. A command an
 // agent runs carries its session, so its words never pass for yours; the boards send nothing.
-// Anything on the machine can reach the daemon: this keeps honest agents apart, not hostile ones.
+// Anything that runs as you can reach the daemon: this keeps honest agents apart, not hostile ones.
 func (s *Server) caller(r *http.Request) (sender, error) {
 	sid, hint := r.Header.Get("X-HC-Session"), r.Header.Get("X-HC-Task")
 	if sid != "" {

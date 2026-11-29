@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rouxlabs/headcoach/internal/api"
+	"github.com/rouxlabs/headcoach/internal/config"
 )
 
 // A daemon too slow to answer is told apart from one that is not there: the slow one may have done
@@ -68,6 +69,31 @@ func TestCallerHeaders(t *testing.T) {
 	}
 }
 
+// hc proves it is you with the token the daemon wrote, read again on each request.
+func TestTheTokenGoesWithEachRequest(t *testing.T) {
+	var got string
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Authorization")
+		if got == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error": "no token"}`))
+		}
+	}))
+	defer daemon.Close()
+	t.Setenv("HC_STATE_DIR", t.TempDir())
+	err := New(daemon.URL).Call("GET", "/api/tasks", nil, nil)
+	if refused := (Refused{}); !errors.As(err, &refused) || refused.Status != 401 || err.Error() != "no token" {
+		t.Errorf("without a token file: %v", err)
+	}
+	token, err := config.NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := New(daemon.URL).Call("GET", "/api/tasks", nil, nil); err != nil || got != "Bearer "+token {
+		t.Errorf("sent %q, %v", got, err)
+	}
+}
+
 // A daemon from before pins answers with the task as it was: the pin did not happen, and says so.
 func TestPinAgainstAnOlderDaemon(t *testing.T) {
 	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -105,6 +131,16 @@ func TestEnterSeesTheTask(t *testing.T) {
 		}
 		if want := []string{"PATCH /api/tasks/task0001 map[seen:true]"}; !slices.Equal(calls, want) {
 			t.Errorf("calls %q, want %q", calls, want)
+		}
+	}
+}
+
+// The token goes to this computer's daemon only, never to one HC_URL names elsewhere.
+func TestTheTokenStaysOnThisComputer(t *testing.T) {
+	for host, want := range map[string]bool{"127.0.0.1": true, "::1": true, "localhost": true, "127.0.0.2": true,
+		"board.example.ts.net": false, "100.64.0.1": false, "192.168.1.2": false, "": false} {
+		if got := loopback(host); got != want {
+			t.Errorf("loopback(%q) = %v", host, got)
 		}
 	}
 }

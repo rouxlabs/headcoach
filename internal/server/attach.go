@@ -59,11 +59,8 @@ func (s *Server) attachTask(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, fail(426, "Open this address as a WebSocket"))
 		return
 	}
-	// A device paired from another machine stays paired only as long as hc devices keeps it.
-	token := ""
-	if c, err := r.Cookie(deviceCookie); err == nil && remote(r) {
-		token = c.Value
-	}
+	// A paired device stays in only as long as hc devices keeps it.
+	token, _ := r.Context().Value(deviceToken{}).(string)
 
 	size := attachSize(r)
 	conn, err := websocket.Accept(w, r, nil) // checks the Origin, and answers the client itself on failure

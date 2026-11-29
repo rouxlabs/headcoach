@@ -83,12 +83,20 @@ var (
 	runHerdrAttach = func(argv []string) error {
 		return herdr.NewAttach(argv).Run()
 	}
-	openBrowser = func(url string) {
+	openBrowser = func(url string) error {
 		opener := "xdg-open"
 		if runtime.GOOS == "darwin" {
 			opener = "open"
 		}
-		_ = exec.Command(opener, url).Start() // no browser is not worth an error: the address is printed
+		return exec.Command(opener, url).Start()
+	}
+	// inWSL tells whether hc runs in WSL, where the browser is a Windows program the daemon cannot place.
+	inWSL = func() bool {
+		if os.Getenv("WSL_DISTRO_NAME") != "" {
+			return true
+		}
+		raw, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+		return strings.Contains(strings.ToLower(string(raw)), "microsoft")
 	}
 	runTUI = tui.Run
 	// runSwitch shows the switcher of recent tasks, and returns the task picked: nil when it was closed.
@@ -1014,9 +1022,28 @@ func cmdRm(e *env, p parsed) error {
 	return nil
 }
 
+// cmdOpen opens the web board. A browser that runs as you gets in as it is: no code goes on the
+// opener's command line, where another account of the computer could read it and pair first. In WSL,
+// the daemon cannot place the Windows browser: the address carries a code that pairs it, once.
 func cmdOpen(e *env, p parsed) error {
-	openBrowser(e.client.URL)
-	e.printf("%s\n", e.client.URL)
+	wsl := inWSL()
+	if !wsl && openBrowser(e.client.URL) == nil {
+		e.printf("%s\n", e.client.URL)
+		return nil
+	}
+	var out struct {
+		Code string `json:"code"`
+	}
+	if err := e.client.Call("POST", "/api/pair/code", map[string]any{"name": "browser", "login": true}, &out); err != nil {
+		return err
+	}
+	login := e.client.URL + "/#login=" + out.Code
+	if wsl && openBrowser(login) == nil {
+		e.printf("%s\n", e.client.URL)
+		return nil
+	}
+	// No browser here: the address logs in the one you open it in.
+	e.printf("Open this address within a minute to log in: %s\n", login)
 	return nil
 }
 
@@ -1086,6 +1113,9 @@ func cmdConfig(e *env, p parsed) error {
 // runningVersion asks the daemon for its version. Empty when nothing answers.
 func runningVersion(c *client.Client) string {
 	meta, err := c.Meta()
+	if refused := (client.Refused{}); errors.As(err, &refused) {
+		return "unknown" // it answered: a daemon runs, though it refuses this hc
+	}
 	if err != nil {
 		return ""
 	}

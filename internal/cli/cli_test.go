@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -101,6 +102,11 @@ func newFixture(t *testing.T) *fixture {
 	cfg.Profiles = []config.Profile{{Name: "team", Command: "claude-team"}}
 	f := &fixture{t: t, tmp: tmp, cfg: cfg, st: st, tmux: &fakeTmux{panes: map[string]bool{"%1": true}}}
 	f.srv = server.New(cfg, st, f.tmux)
+	// The test runs as you: without this, any client would be let in, token or not.
+	f.srv.PeerIsYou = func(client, server string) bool { return false }
+	if f.srv.Token, err = config.NewToken(); err != nil {
+		t.Fatal(err)
+	}
 	web := httptest.NewServer(f.srv.Handler())
 	t.Cleanup(func() { web.Close(); st.Close() })
 	f.url = web.URL
@@ -135,6 +141,7 @@ func (f *fixture) hook(name, sid, pane string, body map[string]any) {
 	raw, _ := json.Marshal(payload)
 	req, _ := http.NewRequest("POST", f.url+"/api/hook", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+config.ReadToken())
 	if pane != "" {
 		req.Header.Set("X-Tmux-Pane", pane)
 	}
@@ -582,11 +589,35 @@ func TestAskAndOpen(t *testing.T) {
 		t.Errorf("ask printed %q", out)
 	}
 	var opened string
-	old := openBrowser
-	defer func() { openBrowser = old }()
-	openBrowser = func(url string) { opened = url }
+	oldOpen, oldWSL := openBrowser, inWSL
+	defer func() { openBrowser, inWSL = oldOpen, oldWSL }()
+	openBrowser = func(url string) error { opened = url; return nil }
+	inWSL = func() bool { return false }
+	// A browser that runs as you gets in as it is: no code goes on the opener's command line.
 	if out := f.ok("open"); out != f.url+"\n" || opened != f.url {
-		t.Errorf("open printed %q and opened %q", out, opened)
+		t.Fatalf("open printed %q and opened %q", out, opened)
+	}
+	// In WSL, it opens the board logged in: the address carries a code that pairs this browser, once.
+	inWSL = func() bool { return true }
+	out := f.ok("open")
+	code, found := strings.CutPrefix(opened, f.url+"/#login=")
+	if out != f.url+"\n" || !found || len(code) != 9 {
+		t.Fatalf("open printed %q and opened %q", out, opened)
+	}
+	req, _ := http.NewRequest("POST", f.url+"/api/pair", strings.NewReader(`{"code": "`+code+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Set-Cookie"), "hc_device=") {
+		t.Fatalf("login: %v %v", resp, err)
+	}
+	resp.Body.Close()
+	// No browser opens, in WSL or not: the address to log in with is printed.
+	openBrowser = func(url string) error { opened = url; return errors.New("no opener") }
+	for _, wsl := range []bool{true, false} {
+		inWSL = func() bool { return wsl }
+		if out := f.ok("open"); !strings.HasPrefix(out, "Open this address within a minute to log in: "+f.url+"/#login=") {
+			t.Errorf("open without a browser, wsl %v, printed %q", wsl, out)
+		}
 	}
 }
 
@@ -597,7 +628,10 @@ func TestLimits(t *testing.T) {
 	}
 	// Half of the window used in its first hour: at that pace it runs out before it resets.
 	status := fmt.Sprintf(`{"rate_limits": {"five_hour": {"used_percentage": 50, "resets_at": %d}}}`, time.Now().Unix()+4*3600)
-	resp, err := http.Post(f.url+"/api/status", "application/json", strings.NewReader(status))
+	req, _ := http.NewRequest("POST", f.url+"/api/status", strings.NewReader(status))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+config.ReadToken())
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatal(resp, err)
 	}
@@ -819,6 +853,7 @@ func TestAttachToASessionInHerdr(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "herd0001", "prompt": "x"})
 	req, _ := http.NewRequest("POST", f.url+"/api/hook", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+config.ReadToken())
 	req.Header.Set("X-Herdr-Pane", "w1:p2")
 	req.Header.Set("X-Herdr-Socket", socket)
 	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != 200 {
@@ -892,6 +927,14 @@ func TestServiceStatusAndAMissingDaemon(t *testing.T) {
 			t.Errorf("service install gave %d %q", code, errOut)
 		}
 	}
+
+	// A daemon that refuses this hc still runs: installing would replace it all the same.
+	token := f.srv.Token
+	f.srv.Token = "another"
+	if code, _, errOut := f.hc("service", "install"); code != 1 || !strings.Contains(errOut, "A daemon already runs") {
+		t.Errorf("service install over a refusing daemon gave %d %q", code, errOut)
+	}
+	f.srv.Token = token
 
 	listener, _ := net.Listen("tcp", "127.0.0.1:0")
 	free := "http://" + listener.Addr().String()

@@ -27,6 +27,12 @@ func cmdServe(e *env, p parsed) error {
 	if err != nil {
 		return err
 	}
+	// hc and the hooks send the token the file holds; the daemon lets in what runs as you without it.
+	// A new one at each start: an old one may have reached a program that held the port meanwhile.
+	token, err := config.NewToken()
+	if err != nil {
+		log.Printf("hc and the hooks cannot read the token, the daemon lets them in as they run as you: %v", err)
+	}
 	_, _ = install.HookScript() // an upgrade may ship a newer hook; a failure here must not stop the daemon
 	st, err := store.Open(cfg.DB)
 	if err != nil {
@@ -43,6 +49,7 @@ func cmdServe(e *env, p parsed) error {
 		}
 	}
 	daemon := server.New(cfg, st, tm)
+	daemon.Token, daemon.TokenFile = token, config.TokenPath()
 	handler := daemon.Handler()
 	loopsDone := make(chan struct{})
 	defer close(loopsDone)
@@ -57,7 +64,7 @@ func cmdServe(e *env, p parsed) error {
 		return fmt.Errorf("Cannot listen on %s: %v", addr, err)
 	}
 	// No write timeout: asking about a session takes as long as Claude Code takes to answer.
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ConnContext: server.ConnContext}
 	log.Printf("hc %s serves %s, database %s", version.Version, cfg.URL(), cfg.DB)
 
 	stop := make(chan os.Signal, 1)

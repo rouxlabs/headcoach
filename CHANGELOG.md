@@ -4,6 +4,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Changed
+
+- the daemon lets in only the programs that run as you, the token or a paired device: `hc`, the hooks and the status line send the token the daemon writes in `~/.local/state/headcoach/token`, readable by you only; before, another account on the computer, or a proxy to the port, reached the board without pairing. Nothing to do after `hc update`: an `hc` or a hook without the token still works. A browser the daemon cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`, and shows in `hc devices` as `browser`
+
 ## [1.3.0] - 2026-11-28
 
 Go back to a session you were in with one key: inside a session, `Ctrl-^` jumps to the last one and `Ctrl-\` lists the last ten, and `tab` lists them on the board. A `/clear` now starts a fresh task, deleting a task takes the tasks it drives along, and the web board shows where each session runs and takes the terminal board's themes.
