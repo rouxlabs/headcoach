@@ -75,6 +75,42 @@ func TestTypeTextTypesWhatTmuxWouldReadAsFlagsOrSeparators(t *testing.T) {
 	t.Errorf("typed %q, want %q", got, want)
 }
 
+func TestSendTextTypesNoControlCharacter(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	dir, err := os.MkdirTemp("/tmp", "hc") // a socket path has a short limit
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket, out := filepath.Join(dir, "s"), filepath.Join(dir, "out")
+	if _, err := run(socket, "", "new-session", "-d", "-s", "t", "cat > "+out); err != nil {
+		t.Fatal(err)
+	}
+	defer run(socket, "", "kill-server")
+	c := &Client{}
+	// An end of paste and a carriage return would submit the first part early.
+	if err := c.SendText("t", "first\x1b[201~\rsecond\x1b]52;c;aGk=\x07", socket); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SendText("t", "\x1b\x07", socket); err == nil {
+		t.Error("typed a message of control characters only")
+	}
+	if _, err := run(socket, "", "send-keys", "-t", "t", "C-d"); err != nil {
+		t.Fatal(err)
+	}
+	want := "first[201~second]52;c;aGk=\n"
+	for i := 0; i < 50; i++ {
+		if got, _ := os.ReadFile(out); string(got) == want {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	got, _ := os.ReadFile(out)
+	t.Errorf("typed %q, want %q", got, want)
+}
+
 func direnvDiffOf(t *testing.T, prev, next map[string]string) string {
 	t.Helper()
 	data, err := json.Marshal(map[string]map[string]string{"p": prev, "n": next})

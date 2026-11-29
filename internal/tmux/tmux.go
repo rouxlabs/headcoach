@@ -318,7 +318,12 @@ func (c *Client) forget() {
 }
 
 // SendText types a message into a pane and submits it. Bracketed paste keeps multi-line text in one message.
+// Control characters are left out: an escape sequence in the text could end the paste early, and what
+// follows would arrive as keys.
 func (c *Client) SendText(pane, text, socket string) error {
+	if text = Plain(text); strings.TrimSpace(text) == "" {
+		return errors.New("nothing to type: the message holds only control characters")
+	}
 	buffer := fmt.Sprintf("hc-%d", os.Getpid())
 	if _, err := run(socket, text, "load-buffer", "-b", buffer, "-"); err != nil {
 		return err

@@ -65,8 +65,11 @@ func TestAgentsListsTheClaudePanesOfOneServer(t *testing.T) {
 func TestPromptAndKeysGoToThePaneOverItsSocket(t *testing.T) {
 	log := fakeHerdr(t, `{"result":{"type":"ok"}}`)
 	c := &Client{}
-	if err := c.Prompt("w1:p1", "--wait is text here", "/run/h.sock"); err != nil {
+	if err := c.Prompt("w1:p1", "--wait is text\x1b[201~ here", "/run/h.sock"); err != nil {
 		t.Fatal(err)
+	}
+	if err := c.Prompt("w1:p1", "\x1b", "/run/h.sock"); err == nil {
+		t.Error("a prompt of control characters only went out")
 	}
 	if err := c.SendKeys("w1:p1", []string{"Down", "BTab", "Enter"}, "/run/h.sock"); err != nil {
 		t.Fatal(err)
@@ -75,7 +78,7 @@ func TestPromptAndKeysGoToThePaneOverItsSocket(t *testing.T) {
 		t.Error("a key outside the list was pressed")
 	}
 	want := []string{
-		"/run/h.sock||agent prompt w1:p1 --wait is text here",
+		"/run/h.sock||agent prompt w1:p1 --wait is text[201~ here",
 		"/run/h.sock||agent send-keys w1:p1 Down",
 		"/run/h.sock||agent send-keys w1:p1 shift+tab",
 		"/run/h.sock||agent send-keys w1:p1 Enter",
