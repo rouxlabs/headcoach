@@ -308,7 +308,7 @@ a.tag:hover { background: var(--accent); color: var(--on-accent); }
 .md blockquote { border-left: 3px solid var(--done); background: var(--surface); border-radius: 0 6px 6px 0; padding: 8px 12px; color: var(--fg); }
 .md blockquote p { margin-bottom: 6px; }
 .md blockquote p:last-child { margin-bottom: 0; }
-.md a { color: var(--accent); }
+.md a, a.ln { color: var(--accent); overflow-wrap: anywhere; text-underline-offset: 2px; }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .md table { border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; }
 .md th, .md td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; vertical-align: top; }
@@ -425,6 +425,26 @@ try { sortBy = ["idle", "cost", "tokens", "ctx"].includes(localStorage.getItem("
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// linkify is esc that turns the http(s) URLs of a plain text into links. URLs are found in the raw text:
+// after esc, a quote would read as part of one. Punctuation that ends a sentence is not part of the URL,
+// nor is a closing bracket it does not open.
+const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/g;
+function linkify(s) {
+  s = String(s == null ? "" : s);
+  let out = "", at = 0;
+  for (const m of s.matchAll(URL_RE)) {
+    let url = m[0];
+    for (;;) {
+      const end = url.slice(-1), open = { ")": "(", "]": "[", "}": "{" }[end];
+      if (/[.,;:!?*_~]/.test(end) || open && url.split(open).length <= url.split(end).length - 1) url = url.slice(0, -1);
+      else break;
+    }
+    if (!/^https?:\/\/[^/?#]/.test(url)) continue;
+    out += esc(s.slice(at, m.index)) + `<a class="ln" href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>`;
+    at = m.index + url.length;
+  }
+  return out + esc(s.slice(at));
+}
 const stateName = id => STATES.find(s => s.id === id).name;
 
 function human(sec) {
@@ -568,7 +588,7 @@ function litAttrs(t) {
 }
 
 function cardHtml(t) {
-  const body = t.state === "needs" && t.ask ? `<div class="ask">${esc(t.ask)}</div>` : `<div class="last">${esc(t.last)}</div>`;
+  const body = t.state === "needs" && t.ask ? `<div class="ask">${linkify(t.ask)}</div>` : `<div class="last">${linkify(t.last)}</div>`;
   return `<div class="card s-${t.state}"${litAttrs(t)} draggable="true" tabindex="0" role="button" data-id="${t.id}">
     <div class="title"><span>${esc(t.title)}</span>${whereHtml(t)}${closed(t) ? `<span class="chip closed">closed</span>` : ""}</div>
     <div class="meta mono"><span>${t.short}</span>${repoHtml(t)}<span title="Since the task started">${human(t.age)}</span><span class="idle" title="Since the last activity">idle ${human(t.idle)}</span>${ctxHtml(t.context)}${tokensHtml(t.tokens)}${costHtml(t)}</div>
@@ -702,8 +722,8 @@ function renderDrawer() {
   const gap = x => x.skipped ? `<div class="gap">… ${x.skipped} turn${x.skipped === 1 ? "" : "s"} …</div>` : "";
   let log = t.log.map(x => (x.html
     ? `<div class="turn ${x.who}${x.from ? " from" : ""} md"><div class="who">${who(x)}</div>${x.html}</div>`
-    : `<div class="turn ${x.who}${x.from ? " from" : ""}"><div class="who">${who(x)}</div>${esc(x.text)}</div>`) + gap(x)).join("");
-  if (t.state === "needs" && t.ask) log += `<div class="turn ask"><div class="who">Needs you</div>${esc(t.ask)}</div>`;
+    : `<div class="turn ${x.who}${x.from ? " from" : ""}"><div class="who">${who(x)}</div>${linkify(x.text)}</div>`) + gap(x)).join("");
+  if (t.state === "needs" && t.ask) log += `<div class="turn ask"><div class="who">Needs you</div>${linkify(t.ask)}</div>`;
   if (!log) log = `<div class="empty">${t.session_id ? "Nothing in the session yet." : "No session yet. Start the task to open one."}</div>`;
   const never = !t.session_id;
   const inBoard = t.attach && t.attach.length > 0;  // live in the board's own tmux or in Herdr: entered from a terminal

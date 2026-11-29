@@ -307,3 +307,23 @@ func TestRender(t *testing.T) {
 		t.Errorf("links: %s", html)
 	}
 }
+
+func TestRenderBareLinks(t *testing.T) {
+	for _, c := range []struct{ source, want string }{
+		{"see https://example.com/a?b=1&c=2.", `<p>see <a href="https://example.com/a?b=1&amp;c=2">https://example.com/a?b=1&amp;c=2</a>.</p>`},
+		{"(docs at https://example.com/x)", `<p>(docs at <a href="https://example.com/x">https://example.com/x</a>)</p>`},
+		{"www.example.com", `<p><a href="http://www.example.com">www.example.com</a></p>`},
+		{"<https://example.com>", `<p><a href="https://example.com">https://example.com</a></p>`},
+		{"mail <me@example.com>", `<p>mail <a href="mailto:me@example.com">me@example.com</a></p>`},
+		// Code stays code, and an unsafe scheme stays text, bare or between angle brackets.
+		{"run `curl https://example.com` first", `<p>run <code>curl https://example.com</code> first</p>`},
+		{"```\nhttps://example.com\n```", "<pre><code>https://example.com\n</code></pre>"},
+		{"javascript:alert(1)", `<p>javascript:alert(1)</p>`},
+		{"<javascript:alert(1)>", `<p>javascript:alert(1)</p>`},
+		{`<vbscript:msgbox("x")>`, `<p>vbscript:msgbox(&quot;x&quot;)</p>`},
+	} {
+		if got := strings.TrimSpace(Render(c.source)); got != c.want {
+			t.Errorf("Render(%q) = %s, want %s", c.source, got, c.want)
+		}
+	}
+}

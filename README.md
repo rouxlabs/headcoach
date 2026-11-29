@@ -129,6 +129,7 @@ Then:
 - `hc limits` shows each limit and when it resets
 - `hc review` lists the tasks in Review, see [Review queue](#review-queue)
 - `hc open` opens the web board on `http://127.0.0.1:7337`; in WSL, or when no browser opens, it logs in the browser the daemon cannot tell runs as you, which is then paired as `browser` in `hc devices`
+- URLs on the web board are links that open in a new tab
 - `hc pair <name>` lets a phone reach the board, see [From your phone](#from-your-phone)
 - `hc restart` restarts the daemon
 - `hc update` installs the latest release, checked against its `SHA256SUMS`, then restarts the daemon; `-y` skips the question; `u` or `:update` does the same from the board
