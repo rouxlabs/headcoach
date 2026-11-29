@@ -10,12 +10,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/rouxlabs/headcoach/internal/api"
 	"github.com/rouxlabs/headcoach/internal/config"
 	"github.com/rouxlabs/headcoach/internal/limits"
+	"github.com/rouxlabs/headcoach/internal/tmux"
 )
 
 // Client is a daemon address.
@@ -103,14 +105,18 @@ func (c *Client) CallFor(timeout time.Duration, method, path string, in, out any
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(raw, &refused) == nil && refused.Error != "" {
-			return Refused{resp.StatusCode, refused.Error}
+			return Refused{resp.StatusCode, tmux.Plain(refused.Error)}
 		}
 		return Refused{resp.StatusCode, fmt.Sprintf("The daemon answered %d", resp.StatusCode)}
 	}
 	if out == nil || len(raw) == 0 {
 		return nil
 	}
-	return json.Unmarshal(raw, out)
+	if err := json.Unmarshal(raw, out); err != nil {
+		return err
+	}
+	plain(reflect.ValueOf(out))
+	return nil
 }
 
 // loopback tells whether a host name is this computer's.
