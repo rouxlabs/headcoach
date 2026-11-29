@@ -1277,6 +1277,16 @@ func (s *Server) patchTask(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The parent of a task presses keys in it: a session moves only itself, or a task it drives already.
+	if relink && from.kind != board.FromYou && task.ID != from.task {
+		drives, err := s.drives(from.task, task)
+		if err != nil {
+			return nil, err
+		}
+		if !drives {
+			return nil, fail(403, "A session moves only itself or a task it drives: ask your user to run hc link")
+		}
+	}
 	if relink {
 		if err := s.st.UpdateTask(task.ID, store.Fields{"parent": parent}); err != nil {
 			return nil, err
@@ -1566,6 +1576,21 @@ func (s *Server) keys(r *http.Request) (any, error) {
 	if !ok {
 		return nil, fail(400, "Send a list of key names")
 	}
+	// Keys carry no label, and answer a permission prompt as you would: a session presses them only in
+	// the tasks it drives, at any depth.
+	from, err := s.caller(r)
+	if err != nil {
+		return nil, err
+	}
+	if from.kind != board.FromYou {
+		drives, err := s.drives(from.task, task)
+		if err != nil {
+			return nil, err
+		}
+		if !drives {
+			return nil, fail(403, "A session presses keys only in the tasks it drives: send words with hc reply instead")
+		}
+	}
 	sess, err := s.reachable(task.ID)
 	if err != nil {
 		return nil, err
@@ -1581,11 +1606,7 @@ func (s *Server) keys(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, fail(400, "%v", err)
 	}
-	// Keys carry no label: the record is the only trace of who pressed them.
-	from, err := s.caller(r)
-	if err != nil {
-		return nil, err
-	}
+	// The record is the only trace of who pressed them.
 	if err := s.record(task, from, "keys", strings.Join(pressed, " ")); err != nil {
 		return nil, err
 	}

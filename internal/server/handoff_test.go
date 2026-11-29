@@ -46,6 +46,13 @@ func TestReset(t *testing.T) {
 	path := "/api/tasks/" + id + "/reset"
 	f.tmux.screen = idleScreen
 
+	// Another session clears only a task it drives: its /clear carries no label.
+	other := f.ok(f.post("/api/tasks", obj{"title": "other"})).str("id")
+	f.wantError(f.do("POST", path, nil, "X-HC-Task", other), 403)
+	f.wantError(f.do("POST", path, nil, "X-HC-Agent", "1"), 403)
+	f.ok(f.patch("/api/tasks/"+id, obj{"parent": other}))
+	f.wantError(f.do("POST", path, nil, "X-HC-Task", other), 409) // let through, to the handoff check
+
 	// Nothing to start again from: refused, nothing typed.
 	f.wantError(f.post(path, nil), 409)
 	f.ok(f.post("/api/tasks/"+id+"/handoff", nil))

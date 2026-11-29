@@ -237,6 +237,7 @@ Then:
 - a task can drive other tasks: it briefs them with `hc new`, relays decisions with `hc reply`, and reads them with `hc show`
 - `hc new --parent <task> "<prompt>"` puts the new task under the one that drives it; `--parent self` is the task of the session hc runs in
 - `hc link <task> <parent>` puts a task already there under another one, `hc unlink <task>` takes it out
+- from inside a session, `hc link` and `hc unlink` move only the session's own task or one it drives: the parent presses keys in the tasks under it
 - a task has one parent at most, and a parent can be any task; a loop is refused
 - deleting a task deletes the tasks under it at any depth, by `x`, `X`, `hc rm` or the web board; `x` and the web board say first how many go with it
 - the board, `hc ls` and the web list draw the tree in the TASK column: a parent says how many tasks it drives, `▾ 2`, and each one hangs under it, after the parent's sub-agents, on a `├─` or `└─` branch
@@ -259,7 +260,7 @@ Then:
 - its sections, each optional: `## Status`, `## Running`, `## Waiting` with one `- on <who>: <what>` line each, `## Next`, and a `## Queue` of `- [ ]` and `- [x]` items
 - `<who>` is `you`, a task id, or anything else such as `ci`; HTML comments are guidance and never count
 - `hc show`, the detail and the web board sum it up: its status, what waits on whom, what is next, and the queue
-- `hc reset <task>` clears a task's context between two turns, then points the fresh one at its handoff, on the same task; it refuses while the task works, and without a handoff that says something
+- `hc reset <task>` clears a task's context between two turns, then points the fresh one at its handoff, on the same task; it refuses while the task works, and without a handoff that says something; from inside a session, it clears only the session's own task or one it drives
 - `hc team [<task>]` is a coordinator's view: the tasks under it at any depth, their state, their queue, and where each stands, the calling task by default
 - it lists first what waits on you among them: a question, a change in `Review`, or a `- on you:` line of a handoff, the coordinator's own included
 - `w` on the board opens the same view for the task under the cursor, or for its parent when it drives none; the web board shows it in the detail of a task that drives others
@@ -272,7 +273,7 @@ Then:
 - your own messages, sent from a board or from a shell outside any session, carry no label
 - hc tells an agent from you by what Claude Code and the board put in a session's environment: `CLAUDE_CODE_SESSION_ID`, `CLAUDECODE` and `HC_TASK`
 - the last line on the board, `hc show`, the detail and the web board name the sender of each labeled message: `coord`, `task`, `other` or `hc`
-- `hc keys` cannot carry a label: the board records who pressed them
+- `hc keys` cannot carry a label: the board records who pressed them, and from inside a session it works only on the tasks that session drives, at any depth
 - the label keeps honest agents apart, not hostile ones: anything that runs as you can read the token and reach the daemon
 
 ## From your phone

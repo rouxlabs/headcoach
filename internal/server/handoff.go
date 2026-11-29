@@ -132,6 +132,20 @@ func (s *Server) resetInput(r *http.Request) (*store.Task, *store.Session, strin
 	if err != nil {
 		return nil, nil, "", err
 	}
+	// The /clear carries no label: a session clears only itself, or a task it drives.
+	from, err := s.caller(r)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if from.kind != board.FromYou && task.ID != from.task {
+		drives, err := s.drives(from.task, task)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if !drives {
+			return nil, nil, "", fail(403, "A session resets only itself or a task it drives: ask your user to run hc reset")
+		}
+	}
 	h := s.readHandoff(task.ID)
 	if !written(h) {
 		return nil, nil, "", fail(409, "Nothing to start again from: write the task's handoff first, at %s. hc handoff init gives a template.", h.Path)

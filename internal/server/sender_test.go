@@ -3,6 +3,7 @@ package server
 import (
 	"testing"
 
+	"github.com/rouxlabs/headcoach/internal/store"
 	"github.com/rouxlabs/headcoach/internal/transcript"
 )
 
@@ -49,8 +50,6 @@ func TestReplyNamesItsSender(t *testing.T) {
 	f.tmux.screen = "A or B?\n❯ 1. A\n  2. B\n  3. Type something.\n───\n  4. Chat about this\n"
 	f.ok(f.do("POST", path, obj{"text": "both"}, "X-HC-Session", "s2"))
 	eq(t, f.tmux.typed, []string{"%1|[from task s2] both"})
-	// Keys carry no label: the board records who pressed them.
-	f.ok(f.do("POST", "/api/tasks/"+child+"/keys", obj{"keys": []any{"Down", "Enter"}}, "X-HC-Session", "s2"))
 
 	eq(t, f.sent(child), []string{
 		"task s2 message [from task s2] stop\nfor now",
@@ -59,7 +58,6 @@ func TestReplyNamesItsSender(t *testing.T) {
 		"agent  message [from an agent] hi",
 		"you  message carry on",
 		"task s2 answer [from task s2] both",
-		"task s2 keys Down Enter",
 	})
 
 	// With no terminal left, the message resumes the session as its next prompt, label and all.
@@ -68,6 +66,48 @@ func TestReplyNamesItsSender(t *testing.T) {
 	delete(f.tmux.known, "%1")
 	f.ok(f.do("POST", path, obj{"text": "next"}, "X-HC-Session", "s2"))
 	eq(t, shellWords(t, f.tmux.windows[0].Command), []string{"claude-personal", "--resume", "s1", "--", "[from task s2] next"})
+}
+
+// Keys carry no label and answer a permission prompt as you would: a session presses them only in the
+// tasks it drives, at any depth. Words go between any two tasks.
+func TestKeysOnlyInTheTasksASessionDrives(t *testing.T) {
+	f := newFixture(t)
+	grandchild := f.live()
+	f.tmux.known["%2"], f.tmux.known["%3"] = true, true
+	coordinator := f.hook("UserPromptSubmit", "s2", obj{"prompt": "coordinate"}, "X-Tmux-Pane", "%2")
+	child := f.hook("UserPromptSubmit", "s3", obj{"prompt": "lead"}, "X-Tmux-Pane", "%3")
+	for id, parent := range map[string]string{child: coordinator, grandchild: child} {
+		if err := f.st.UpdateTask(id, store.Fields{"parent": parent}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := func(target string, headers ...string) int {
+		return f.do("POST", "/api/tasks/"+target+"/keys", obj{"keys": []any{"Enter"}}, headers...).status
+	}
+	// Down the tree, at any depth.
+	eq(t, []int{keys(child, "X-HC-Session", "s2"), keys(grandchild, "X-HC-Session", "s2"), keys(grandchild, "X-HC-Task", child)},
+		[]int{200, 200, 200})
+	// Not up, not sideways, not into itself, nor from an agent the board cannot place.
+	eq(t, []int{keys(coordinator, "X-HC-Session", "s3"), keys(child, "X-HC-Session", "s1"), keys(coordinator, "X-HC-Session", "s2"),
+		keys(child, "X-HC-Agent", "1")}, []int{403, 403, 403, 403})
+	// You, from no session.
+	eq(t, keys(coordinator), 200)
+	eq(t, f.tmux.pressed, []string{"%3|Enter", "%1|Enter", "%1|Enter", "%2|Enter"})
+	eq(t, f.sent(grandchild), []string{"task " + coordinator + " keys Enter", "task " + child + " keys Enter"})
+	// Words still go up and sideways.
+	f.ok(f.do("POST", "/api/tasks/"+coordinator+"/reply", obj{"text": "done"}, "X-HC-Session", "s1"))
+
+	// A session cannot take a task under itself to press its keys: it moves only itself, or what it drives.
+	other := f.newTask(obj{"title": "yours"}).str("id")
+	for _, h := range [][]string{{"X-HC-Session", "s2"}, {"X-HC-Agent", "1"}} {
+		if res := f.do("PATCH", "/api/tasks/"+other, obj{"parent": coordinator}, h...); res.status != 403 {
+			t.Errorf("%v took a task: %d %s", h, res.status, res.raw)
+		}
+	}
+	eq(t, f.task(other).Parent, "")
+	f.ok(f.do("PATCH", "/api/tasks/"+grandchild, obj{"parent": coordinator}, "X-HC-Session", "s2")) // it drives it
+	f.ok(f.do("PATCH", "/api/tasks/"+coordinator, obj{"parent": other}, "X-HC-Session", "s2"))      // itself
+	f.ok(f.patch("/api/tasks/"+other, obj{"parent": ""}))                                           // you
 }
 
 // A slash command runs as if you typed it, whatever label its arguments carry: a session sends one only to
