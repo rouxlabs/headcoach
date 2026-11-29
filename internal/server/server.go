@@ -1119,6 +1119,9 @@ func (s *Server) createTask(r *http.Request) (any, error) {
 	}
 	title, prompt := strings.TrimSpace(str(data, "title")), strings.TrimSpace(str(data, "prompt"))
 	label := from.label(&store.Task{Parent: parent})
+	if err := s.commandFrom(from, &store.Task{Parent: parent}, label, prompt, false); err != nil {
+		return nil, err
+	}
 	if label != "" && prompt != "" {
 		if title == "" {
 			title = board.Clip(board.FirstLine(prompt), 90)
@@ -1426,6 +1429,9 @@ func (s *Server) reply(r *http.Request) (any, error) {
 		return nil, err
 	}
 	label := from.label(task)
+	if err := s.commandFrom(from, task, label, text, true); err != nil {
+		return nil, err
+	}
 	sess, err := s.reachable(task.ID)
 	if err != nil {
 		return nil, err

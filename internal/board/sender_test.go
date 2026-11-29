@@ -61,3 +61,33 @@ func TestSaid(t *testing.T) {
 		}
 	}
 }
+
+func TestCommand(t *testing.T) {
+	for text, want := range map[string]string{
+		"/clear": "/clear", " /clear now ": "/clear", "/reviewer the\nbranch": "/reviewer", "clear": "", "": "",
+	} {
+		if got := Command(text); got != want {
+			t.Errorf("Command(%q) = %q, want %q", text, got, want)
+		}
+	}
+	if !AgentCommand("/compact") || AgentCommand("/clear") {
+		t.Error("only /compact goes to any session")
+	}
+}
+
+func TestUnlabeled(t *testing.T) {
+	const label = "[from task 1a2b3c4d] "
+	for _, c := range []struct{ label, text, want string }{
+		{label, "/deploy", "/deploy"},
+		{label, " /deploy  ", "/deploy"},
+		{label, "/compact", ""},              // only tidies the session up
+		{label, "/deploy the branch", ""},    // the label goes before its arguments
+		{label, "deploy", ""},                // words, labeled
+		{"", "/deploy", ""},                  // yours
+		{"[from hc] ", "/review", "/review"}, // the board's own messages carry words
+	} {
+		if got := Unlabeled(c.label, c.text); got != c.want {
+			t.Errorf("Unlabeled(%q, %q) = %q, want %q", c.label, c.text, got, c.want)
+		}
+	}
+}

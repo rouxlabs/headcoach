@@ -35,6 +35,9 @@ func Label(sender, senderTask string, coordinator bool) string {
 	return ""
 }
 
+// agentCommands are the slash commands any agent may send to any session: they only tidy it up.
+var agentCommands = map[string]bool{"/compact": true}
+
 // Labeled puts a label before a message. A slash command keeps its place, the label goes before its
 // arguments; a bare command is an action with no words to label.
 func Labeled(label, text string) string {
@@ -46,6 +49,31 @@ func Labeled(label, text string) string {
 		return text
 	}
 	return text[:i] + " " + label + strings.TrimSpace(text[i:])
+}
+
+// Command is the slash command a message starts with, empty when it starts with words.
+func Command(text string) string {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "/") {
+		return ""
+	}
+	if i := strings.IndexFunc(text, unicode.IsSpace); i >= 0 {
+		return text[:i]
+	}
+	return text
+}
+
+// AgentCommand tells whether any agent may send a slash command to any session.
+func AgentCommand(command string) bool { return agentCommands[command] }
+
+// Unlabeled is the bare slash command a labeled message would carry without its label, empty when
+// the label goes with it or the command is one an agent may send.
+func Unlabeled(label, text string) string {
+	text = strings.TrimSpace(text)
+	if label == "" || !strings.HasPrefix(text, "/") || strings.ContainsFunc(text, unicode.IsSpace) || agentCommands[text] {
+		return ""
+	}
+	return text
 }
 
 // SplitLabel returns who the label of a message names, such as "coordinator 1a2b3c4d", and the

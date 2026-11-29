@@ -43,9 +43,6 @@ func TestReplyNamesItsSender(t *testing.T) {
 	eq(t, f.tmux.sent[1:], []string{
 		"%1|[from task s2] go|", "%1|[from an agent] hi|", "%1|[from an agent] hi|", "%1|carry on|",
 	})
-	// A slash command keeps its place.
-	f.ok(f.do("POST", path, obj{"text": "/reviewer the branch"}, "X-HC-Session", "s2"))
-	eq(t, f.tmux.sent[5], "%1|/reviewer [from task s2] the branch|")
 
 	// The answer to a question dialog carries it too, on its one line.
 	f.hook("PreToolUse", "s1", obj{"tool_name": "AskUserQuestion", "tool_input": obj{"questions": []any{obj{"question": "A or B?"}}}})
@@ -61,7 +58,6 @@ func TestReplyNamesItsSender(t *testing.T) {
 		"agent  message [from an agent] hi",
 		"agent  message [from an agent] hi",
 		"you  message carry on",
-		"task s2 message /reviewer [from task s2] the branch",
 		"task s2 answer [from task s2] both",
 		"task s2 keys Down Enter",
 	})
@@ -72,6 +68,40 @@ func TestReplyNamesItsSender(t *testing.T) {
 	delete(f.tmux.known, "%1")
 	f.ok(f.do("POST", path, obj{"text": "next"}, "X-HC-Session", "s2"))
 	eq(t, shellWords(t, f.tmux.windows[0].Command), []string{"claude-personal", "--resume", "s1", "--", "[from task s2] next"})
+}
+
+// A slash command runs as if you typed it, whatever label its arguments carry: a session sends one only to
+// the tasks it drives, but /compact. A new task takes one with words, which carry the label.
+func TestSlashCommandsGoToDrivenTasks(t *testing.T) {
+	f := newFixture(t)
+	child := f.live()
+	f.tmux.known["%2"] = true
+	parent := f.hook("UserPromptSubmit", "s2", obj{"prompt": "coordinate"}, "X-Tmux-Pane", "%2")
+	path := "/api/tasks/" + child + "/reply"
+
+	for _, headers := range [][]string{{"X-HC-Session", "s2"}, {"X-HC-Agent", "1"}} {
+		for _, text := range []string{"/deploy", " /clear now"} {
+			if res := f.do("POST", path, obj{"text": text}, headers...); res.status != 403 || res.str("error") == "" {
+				t.Errorf("%v, %q: %d %s", headers, text, res.status, res.raw)
+			}
+		}
+		if res := f.do("POST", "/api/tasks", obj{"title": "x", "prompt": " /deploy "}, headers...); res.status != 403 {
+			t.Errorf("new task, %v: %d %s", headers, res.status, res.raw)
+		}
+	}
+	f.ok(f.do("POST", path, obj{"text": "/compact"}, "X-HC-Session", "s2"))
+	f.ok(f.post(path, obj{"text": "/deploy"}))
+	// The parent sends any: it presses keys there already. A command keeps its place, the label goes
+	// before its arguments.
+	f.ok(f.patch("/api/tasks/"+child, obj{"parent": parent}))
+	f.ok(f.do("POST", path, obj{"text": "/reviewer the branch"}, "X-HC-Session", "s2"))
+	f.ok(f.do("POST", path, obj{"text": "/clear"}, "X-HC-Session", "s2"))
+	eq(t, f.tmux.sent, []string{"%1|/compact|", "%1|/deploy|", "%1|/reviewer [from coordinator s2] the branch|", "%1|/clear|"})
+	eq(t, f.sent(child), []string{"task s2 message /compact", "you  message /deploy",
+		"task s2 message /reviewer [from coordinator s2] the branch", "task s2 message /clear"})
+	// Its own new task takes a bare one; a task of no one's, a command with words only.
+	f.ok(f.do("POST", "/api/tasks", obj{"title": "y", "prompt": "/deploy", "parent": parent}, "X-HC-Session", "s2"))
+	f.ok(f.do("POST", "/api/tasks", obj{"title": "z", "prompt": "/deploy the branch"}, "X-HC-Session", "s2"))
 }
 
 // The board's last line for a task tells a prompt another task sent from yours.
