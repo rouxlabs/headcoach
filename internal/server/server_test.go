@@ -30,6 +30,8 @@ type fakeTmux struct {
 	installed    bool
 	fail         string
 	screen       string
+	screens      []string // what the terminal shows next, one after each key press or text typed
+	onKeys       func()   // runs once, at the next key press
 	sent         []string // "pane|text|socket"
 	focused      []string
 	renamed      []string // "pane|name"
@@ -79,17 +81,30 @@ func (f *fakeTmux) KillPane(pane, socket string) {
 	delete(f.panes(socket), pane)
 }
 
+// next shows the next screen, if a test gave any.
+func (f *fakeTmux) next() {
+	if len(f.screens) > 0 {
+		f.screen, f.screens = f.screens[0], f.screens[1:]
+	}
+}
+
 func (f *fakeTmux) SendKeys(pane string, keys []string, socket string) error {
 	if err := tmux.CheckKeys(keys); err != nil {
 		return err
 	}
 	f.pressed = append(f.pressed, pane+"|"+strings.Join(keys, " "))
+	f.next()
+	if run := f.onKeys; run != nil {
+		f.onKeys = nil
+		run()
+	}
 	return nil
 }
 
 func (f *fakeTmux) TypeText(pane, text, socket string) error {
 	if f.fail == "" {
 		f.typed = append(f.typed, pane+"|"+text)
+		f.next()
 	}
 	return f.err()
 }
@@ -126,6 +141,7 @@ type fakeHerdr struct {
 	agents   map[string]map[string]herdr.Agent // by socket, then by pane
 	fail     string
 	screen   string
+	screens  []string // what the pane shows next, one after each key press
 	prompted []string // "pane|text|socket"
 	pressed  []string // "pane|keys|socket"
 	focused  []string // "pane|socket"
@@ -155,6 +171,9 @@ func (f *fakeHerdr) SendKeys(pane string, keys []string, socket string) error {
 		return err
 	}
 	f.pressed = append(f.pressed, pane+"|"+strings.Join(keys, " ")+"|"+socket)
+	if len(f.screens) > 0 {
+		f.screen, f.screens = f.screens[0], f.screens[1:]
+	}
 	return nil
 }
 
@@ -206,6 +225,7 @@ func build(t *testing.T, private bool) *fixture {
 	f.prs = map[string]review.PR{}
 	f.srv.PRState = func(url string) review.PR { return f.prs[url] }
 	f.srv.clearWait = 0
+	f.srv.answerWait = 0
 	f.srv.Ask = func(launcher, model, prompt, cwd string) (string, error) {
 		t.Error("a test ran the real Claude Code")
 		return "", nil

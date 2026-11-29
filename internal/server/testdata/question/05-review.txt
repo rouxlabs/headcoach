@@ -1,0 +1,19 @@
+
+❯ Call the AskUserQuestion tool exactly once, with two questions and nothing else. Question 1: header "Color", question
+  "Which color do you like?", options Red (warm), Green (calm), Blue (cool), multiSelect false. Question 2: header
+  "Fruits", question "Which fruits do you eat?", options Apple (crunchy), Banana (soft), Cherry (small), multiSelect
+  true. After the answer, just repeat it back in one line.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Color  ☒ Fruits  ✔ Submit  →
+
+Review your answers
+
+ ● Which color do you like?
+   → Green
+ ● Which fruits do you eat?
+   → Apple, Cherry, mango
+
+❯ 1. Submit answers
+  2. Cancel
+

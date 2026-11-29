@@ -314,6 +314,41 @@ a.tag:hover { background: var(--accent); color: var(--on-accent); }
 .md th, .md td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; vertical-align: top; }
 .md th { background: var(--panel); font-weight: 600; color: var(--accent); }
 .d-head input { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+/* The question card: an AskUserQuestion dialog answered with buttons, the terminal folded under it. */
+.qcard { background: var(--need-bg); border: 1px solid var(--need-line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 16px; }
+.qcard .label { margin-bottom: -6px; color: var(--need); }
+.q { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.qtext { font-size: 15px; font-weight: 600; color: var(--heading); overflow-wrap: anywhere; line-height: 1.4; }
+.qhead { display: inline-block; vertical-align: 1px; margin-right: 8px; border-radius: 4px; padding: 1px 8px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; background: var(--need); color: var(--on-accent); }
+.qnote { font-size: 12px; color: var(--muted); margin-top: -4px; }
+.opts { display: flex; flex-direction: column; gap: 6px; }
+.opt { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 44px; padding: 10px 12px; text-align: left; cursor: pointer;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.opt:hover:not(:disabled) { border-color: var(--muted); }
+.opt[aria-pressed="true"] { border-color: var(--need); box-shadow: inset 0 0 0 1px var(--need); }
+.opt:disabled { cursor: default; opacity: .7; }
+.opt .mark { flex: none; width: 18px; height: 18px; margin-top: 1px; border: 2px solid var(--muted); border-radius: 50%; display: grid; place-items: center; font-size: 12px; line-height: 1; color: var(--on-accent); }
+.q.multi .opt .mark { border-radius: 4px; }
+.opt[aria-pressed="true"] .mark { border-color: var(--need); background: var(--need); box-shadow: inset 0 0 0 3px var(--surface); }
+.q.multi .opt[aria-pressed="true"] .mark { box-shadow: none; }
+.q.multi .opt[aria-pressed="true"] .mark::after { content: "\2713"; font-weight: 700; }
+.opt .otext { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.opt .olabel { font-weight: 500; overflow-wrap: anywhere; }
+.opt .odesc { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.other { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.other input { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; min-height: 44px; width: 100%; min-width: 0; color: var(--fg); }
+.other input.on { border-color: var(--need); box-shadow: inset 0 0 0 1px var(--need); }
+.qactions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.qactions .hint { flex: 1; min-width: 12em; color: var(--muted); font-size: 12px; }
+.q.todo .qtext { color: var(--need); }
+.qerr { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 6px; font-size: 13px; overflow-wrap: anywhere;
+  border: 1px solid var(--hot); background: color-mix(in srgb, var(--hot) 12%, var(--surface)); color: var(--fg); }
+.qerr span { flex: 1 1 16em; min-width: 0; }
+.term summary { list-style: none; cursor: pointer; width: fit-content; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); padding: 4px 0; }
+.term summary::-webkit-details-marker { display: none; }
+.term summary::before { content: "\25B8"; display: inline-block; width: 1.2em; }
+.term[open] summary::before { content: "\25BE"; }
+.term[open] summary { margin-bottom: 6px; }
 /* The keys under the terminal are repeated above the reply box, for a phone only. */
 .reply .keys { display: none; }
 
@@ -349,6 +384,15 @@ a.tag:hover { background: var(--accent); color: var(--on-accent); }
   .d-body { padding: 12px; }
   .d-body > * { min-width: 0; }
   .d-body .keys { display: none; }
+  /* Under a question card the reply box has no keys: the folded terminal keeps them. */
+  .d-body .term .keys { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .d-body .term .keys .btn { min-width: 0; }
+  .d-body .term .keys .sep { display: none; }
+  .term summary { display: flex; align-items: center; min-height: 44px; padding: 0; }
+  .qcard { padding: 12px; }
+  .qactions { flex-direction: column; align-items: stretch; }
+  .qactions .hint { min-width: 0; }
+  .qerr .btn { width: 100%; }
   .moverow { flex-wrap: wrap; }
   .team { overflow-x: auto; }
   .turn.you { margin-left: 8%; }
@@ -703,6 +747,115 @@ function drawerShell() {
 const keysHtml = [["Up", "\u2191"], ["Down", "\u2193"], ["Enter", "Enter"], ["Escape", "Esc"], ["Tab", "Tab"], ["1", "1"], ["2", "2"], ["3", "3"], ["y", "y"], ["n", "n"]]
   .map(([k, label]) => `<button class="btn small" type="button" data-key="${k}">${label}</button>`).join("");
 
+/* ---------- the question card ---------- */
+
+// asked returns the questions of the AskUserQuestion dialog a live session shows, or null.
+const asked = t => t && t.live && t.state === "needs" && t.ask_kind === "dialog" && t.questions && t.questions.length ? t.questions : null;
+// qa holds your picks in the question card, for one task and one set of questions: the drawer is drawn
+// again every time the task changes, and the picks stay. sent: the board answered, the hook is on its way.
+// The same questions asked again are another dialog: the key has the time the task last moved.
+let qa = { key: "", picks: [], sending: false, sent: false }, termOpen = false;
+function cardKey(t, qs) {
+  const moved = t.history.length ? t.history[t.history.length - 1].at : 0;
+  return t.id + "\n" + moved + "\n" + JSON.stringify(qs);
+}
+function picksFor(t, qs) {
+  const key = cardKey(t, qs);
+  if (qa.key !== key) qa = { key, picks: qs.map(() => ({ options: [], text: "" })), sending: false, sent: false };
+  return qa.picks;
+}
+// drawn holds the questions of the card on screen. The drawer is not drawn again while you type in it,
+// but the task is read again: the card answers what it shows, never questions asked since.
+let drawn = null;
+function fresh() {
+  const qs = asked(detail), card = $("#qcard");
+  if (qs && card && drawn && card.dataset.key === cardKey(detail, qs) && drawn.key === card.dataset.key) return drawn.qs;
+  if (detail) renderDrawer();
+  return null;
+}
+const answered = (q, p) => q.multi_select ? p.options.length > 0 || p.text.trim() !== "" : p.options.length + (p.text.trim() ? 1 : 0) === 1;
+// quick is a lone question with one answer: a tap on an option sends it, as its digit does in the terminal.
+const quick = qs => qs.length === 1 && !qs[0].multi_select;
+
+function qcardHtml(t, qs) {
+  const picks = picksFor(t, qs);
+  drawn = { key: cardKey(t, qs), qs };
+  const groups = qs.map((q, i) => `<div class="q${q.multi_select ? " multi" : ""}" role="group" aria-labelledby="q${i}">
+      <div class="qtext" id="q${i}">${q.header ? `<span class="qhead">${esc(q.header)}</span>` : ""}${linkify(q.question)}</div>
+      ${q.multi_select ? `<div class="qnote">Pick any</div>` : ""}
+      <div class="opts">${q.options.map((o, j) => `<button type="button" class="opt" data-q="${i}" data-o="${j}" aria-pressed="${picks[i].options.includes(j)}"><span class="mark" aria-hidden="true"></span><span class="otext"><span class="olabel">${esc(o.label)}</span>${o.description ? `<span class="odesc">${esc(o.description)}</span>` : ""}</span></button>`).join("")}</div>
+      ${t.can_type ? `<label class="other"><span>Other</span><input class="other-input" data-q="${i}" value="${esc(picks[i].text)}" placeholder="Your own answer" autocomplete="off" enterkeyhint="${quick(qs) ? "send" : "done"}"></label>` : ""}
+    </div>`).join("");
+  return `<div class="qcard" id="qcard" data-key="${esc(drawn.key)}"><div class="label">The agent asks</div>${groups}
+    ${t.can_type ? "" : `<div class="qnote">Own answers can be typed only in the terminal for Herdr sessions.</div>`}
+    <div class="qerr" id="qerr" role="alert" hidden><span id="qerrtext"></span><button class="btn small" type="button" id="qterm">Open Terminal</button></div>
+    <div class="qactions"><span class="hint" id="qhint"></span><button class="btn primary" type="button" id="qsend">${qs.length > 1 ? "Send answers" : "Send answer"}</button></div></div>`;
+}
+
+// syncCard shows the picks in the card without drawing it again: a field you type in keeps its focus.
+function syncCard() {
+  const qs = asked(detail), card = $("#qcard");
+  if (!qs || !card || card.dataset.key !== cardKey(detail, qs)) return;
+  const picks = picksFor(detail, qs), busy = qa.sending || qa.sent;
+  card.querySelectorAll(".opt").forEach(b => { b.setAttribute("aria-pressed", String(picks[+b.dataset.q].options.includes(+b.dataset.o))); b.disabled = busy; });
+  card.querySelectorAll(".other-input").forEach(input => { input.classList.toggle("on", picks[+input.dataset.q].text.trim() !== ""); input.disabled = busy; });
+  // What is left to answer shows first, on its question too: a Send greyed out says nothing of why.
+  const todo = qs.filter((q, i) => !answered(q, picks[i]));
+  card.querySelectorAll(".q").forEach((el, i) => el.classList.toggle("todo", !busy && qs.length > 1 && !answered(qs[i], picks[i])));
+  const name = q => q.header || `question ${qs.indexOf(q) + 1}`;
+  const missing = !todo.length ? ""
+    : quick(qs) ? (detail.can_type ? "Tap an option, or write your own answer." : "Tap an option to answer.")
+    : todo.length === qs.length && qs.length > 1 ? "Answer each question, then send."
+    : todo.map(q => q.multi_select ? `Pick at least one in ${name(q)}` : `Pick one in ${name(q)}`).join(". ") + ".";
+  $("#qsend").disabled = busy || todo.length > 0;
+  $("#qhint").textContent = qa.sent ? "Sent. Waiting for the session to go on."
+    : qa.sending ? "Answering in the terminal…"
+    : missing || (qa.error ? "Send again, or answer in the terminal." : "");
+  $("#qerr").hidden = !qa.error || busy;
+  $("#qerrtext").textContent = qa.error || "";
+}
+
+function pickOption(i, j) {
+  const qs = fresh();
+  if (!qs || !qs[i] || qa.sending || qa.sent) return;
+  const q = qs[i], p = picksFor(detail, qs)[i];
+  if (q.multi_select) p.options = p.options.includes(j) ? p.options.filter(x => x !== j) : p.options.concat(j);
+  else {
+    p.options = [j]; p.text = "";
+    const input = document.querySelector(`.other-input[data-q="${i}"]`);
+    if (input) input.value = "";
+  }
+  syncCard();
+  if (quick(qs)) sendAnswers();
+}
+
+function sendAnswers() {
+  const qs = fresh(), id = openId;
+  if (!qs || qa.sending || qa.sent) return;
+  const picks = picksFor(detail, qs);
+  if (!qs.every((q, i) => answered(q, picks[i]))) return;
+  const sending = qa;
+  sending.sending = true;
+  syncCard();
+  const data = { questions: qs.map(q => q.question), answers: picks.map(p => ({ options: p.options.slice().sort((a, b) => a - b), text: p.text.trim() })) };
+  // A failure stays in the card, where you answer, until the next try: a toast goes away by itself.
+  (async () => {
+    try { await api("POST", `/api/tasks/${id}/answer`, data); sending.sent = true; sending.error = ""; }
+    catch (err) { sending.error = err.message; }
+    finally { sending.sending = false; }
+    await refresh(true);
+  })();
+}
+
+// The terminal behind a question card keeps its text up to date without drawing the card again.
+function updateScreen(text) {
+  const pre = $("#screen");
+  if (!pre || pre.textContent === (text || "")) return;
+  const bottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 20;
+  pre.textContent = text || "";
+  if (bottom) pre.scrollTop = pre.scrollHeight;
+}
+
 function renderDrawer() {
   const t = detail;
   if (!t) { $("#overlay").innerHTML = ""; return; }
@@ -714,6 +867,7 @@ function renderDrawer() {
   if (!editingTitle) {
     $("#d-head").innerHTML = `<h2 id="d-title" title="Double-click to rename">${esc(t.title)}</h2>${whereHtml(t)}<button class="btn small" type="button" id="close">Close</button>`;
   }
+  const qs = asked(t);
   const trail = t.history.map(h => `<span><b>${stateName(h.state)}</b> ${clock(h.at)}</span>`).join("<span>&rarr;</span>");
   const names = { you: "You", agent: "Agent", tool: "Tool" };
   // A message the board typed for another agent names its sender, never You.
@@ -760,16 +914,24 @@ function renderDrawer() {
       <div class="cmd"><code id="cmdtext">${esc(inBoard ? "hc attach " + t.short : t.resume)}</code><button class="btn small" type="button" id="copy">Copy</button></div>
     </div>
     <div><div class="label">Session</div><div class="log">${log}</div></div>
-    ${t.screen ? `<div><div class="label">Terminal, waiting for an answer</div><pre class="screen" id="screen">${esc(t.screen)}</pre>
-      <div class="keys">${keysHtml}<span class="sep">Each button presses that key in the session.</span></div></div>` : ""}`;
+    ${qs ? qcardHtml(t, qs) : ""}
+    ${!t.screen ? "" : qs ? `<details class="term" id="termbox"${termOpen ? " open" : ""}><summary>Terminal</summary><pre class="screen" id="screen">${esc(t.screen)}</pre>
+      <div class="keys">${keysHtml}<span class="sep">Each button presses that key in the session.</span></div></details>`
+    : `<div><div class="label">Terminal, waiting for an answer</div><pre class="screen" id="screen">${esc(t.screen)}</pre>
+      <div class="keys">${keysHtml}<span class="sep">Each button presses that key in the session.</span></div></div>`}`;
   body.querySelectorAll(".md a").forEach(a => { a.target = "_blank"; a.rel = "noopener"; });
   if (atBottom) body.scrollTop = body.scrollHeight;
   const screen = $("#screen");
   if (screen) [screen.scrollTop, screen.scrollLeft] = screenAt || [screen.scrollHeight, old ? old.scrollLeft : 0];
-  $("#footkeys").innerHTML = t.screen ? keysHtml : "";
+  // The question card answers on a phone: the keys above the reply box would only crowd it.
+  $("#footkeys").innerHTML = t.screen && !qs ? keysHtml : "";
+  syncCard();
   fitDrawer();
-  $("#msg").disabled = $("#send").disabled = t.ask_kind === "permission" && !t.can_reply;
-  $("#hint").textContent = t.ask_kind === "permission" && !t.can_reply ? "The session is asking for a permission. Answer it with the keys above."
+  // Herdr takes no typed answer while a dialog shows: the reply box would only fail.
+  $("#msg").disabled = $("#send").disabled = t.ask_kind === "permission" && !t.can_reply || !!qs && !t.can_type;
+  $("#hint").textContent = qs && !t.can_type ? "Answer with the options above: a session in Herdr takes no message while it asks."
+    : qs ? "Answer with the options above. Text sent from here goes in the free text option of the question on screen."
+    : t.ask_kind === "permission" && !t.can_reply ? "The session is asking for a permission. Answer it with the keys above."
     : !t.can_reply ? "The session is showing a dialog. Answer it with the keys above, or type an answer: it goes in the free text option, if the dialog has one."
     : t.live && t.state === "running" ? "The agent is working. Your message is queued behind the current turn."
     : t.live ? "Your message goes straight to the session."
@@ -822,12 +984,15 @@ async function refresh(force) {
   if (openId) {
     try {
       const t = await api("GET", "/api/tasks/" + openId);
-      const sig = JSON.stringify([t.state, t.title, t.pinned, t.ask, t.live, t.tmux, t.profile, t.persona, t.pane, t.attach, t.branch, t.agents, t.handoff && t.handoff.updated_at, t.tokens, t.context, t.cost, t.history.length, t.log.length, t.log.slice(-1), t.resume, t.screen, confirmDelete, t.timer_left < 60 ? t.timer_left : Math.floor(t.timer_left / 60)]);
+      const sig = JSON.stringify([t.state, t.title, t.pinned, t.ask, t.live, t.tmux, t.profile, t.persona, t.pane, t.attach, t.branch, t.agents, t.handoff && t.handoff.updated_at, t.tokens, t.context, t.cost, t.history.length, t.log.length, t.log.slice(-1), t.resume, asked(t) ? null : t.screen, asked(t), t.can_type, confirmDelete, t.timer_left < 60 ? t.timer_left : Math.floor(t.timer_left / 60)]);
       // A task that drives others shows them too.
       const tm = tasks.some(x => x.parent === t.id) ? await api("GET", `/api/tasks/${t.id}/team`) : null;
       const teamSig = tm && JSON.stringify([tm.on_you, tm.members.map(m => [m.id, m.depth, m.state, m.title, m.handoff, m.state === "needs" ? m.ask : m.last])]);
       detail = t; team = tm;
-      if (sig + teamSig !== detailSig || force) { detailSig = sig + teamSig; renderDrawer(); }
+      // Drawing the drawer again while you write your own answer would take the field, and the phone's keyboard, away.
+      const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest("#qcard input");
+      if ((sig + teamSig !== detailSig || force) && !(typing && !force)) { detailSig = sig + teamSig; renderDrawer(); }
+      else if (asked(t)) updateScreen(t.screen);
     } catch (err) { closeDrawer(); }
   }
 }
@@ -844,6 +1009,10 @@ document.addEventListener("click", e => {
     renderBoard(); return;
   }
   if (t.closest("a")) return;
+  const opt = t.closest("[data-o]");
+  if (opt) { pickOption(+opt.dataset.q, +opt.dataset.o); return; }
+  if (t.id === "qsend") { sendAnswers(); return; }
+  if (t.id === "qterm") { const box = $("#termbox"); if (box) { box.open = termOpen = true; box.scrollIntoView({ block: "nearest" }); } return; }
   const card = t.closest(".card, tr[data-id]");
   if (card) { openDrawer(card.dataset.id); return; }
   if (t.id === "newbtn") { $("#newpanel").hidden = !$("#newpanel").hidden; if (!$("#newpanel").hidden) $("#new-prompt").focus(); return; }
@@ -877,7 +1046,18 @@ function commitTitle() {
   else renderDrawer();
 }
 document.addEventListener("focusout", e => { if (e.target.id === "d-title-input") commitTitle(); });
+document.addEventListener("input", e => {
+  if (!e.target.classList.contains("other-input")) return;
+  const qs = fresh(), i = +e.target.dataset.q;
+  if (!qs || !qs[i]) return;
+  const p = picksFor(detail, qs)[i];
+  p.text = e.target.value;
+  if (!qs[i].multi_select && p.text.trim()) p.options = [];
+  syncCard();
+});
+document.addEventListener("toggle", e => { if (e.target.id === "termbox") termOpen = e.target.open; }, true);
 document.addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.target.classList && e.target.classList.contains("other-input")) { e.preventDefault(); sendAnswers(); return; }
   if (e.target.id === "d-title-input") {
     if (e.key === "Enter") { e.preventDefault(); commitTitle(); }
     if (e.key === "Escape") { e.stopPropagation(); editingTitle = false; renderDrawer(); }

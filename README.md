@@ -115,6 +115,10 @@ Then:
 - on a question, `hc reply` types the answer in its "Type something" option and submits it; a dialog without one refuses it
 - a dialog of several questions takes one reply per question, then its own submit step: `hc keys <id> Enter`
 - `hc keys <id> <key>...` presses keys to answer a dialog, such as `Down Enter`
+- the web task panel shows an `AskUserQuestion` dialog as a card: a button per option, checkboxes on a multi-select question, an Other field and one Send, a lone single-select question goes with one tap
+- the card presses the keys itself and stops when the terminal shows something else than it expects, the terminal stays under Terminal
+- `POST /api/tasks/<id>/answer` with `{"answers": [{"options": [1]}, {"options": [0, 2], "text": "mango"}]}` does the same from a script, options counted from 0; from a session, only in the tasks it drives
+- in Herdr the card picks options only, own answers go through the terminal
 - `hc show <id>` prints a session and the end of its log
 - `hc new --timer 10m "<prompt>"` gives a task a timer, see [Timers](#timers)
 - `hc new --model sonnet --effort low "<prompt>"` picks the model and the effort level, see [Model and effort](#model-and-effort)
@@ -295,7 +299,7 @@ Then:
 - `hc pair phone` prints a code; open the board's tailnet address on the phone and type it within 10 minutes
 - a code works once, and five wrong codes cancel it
 - the phone keeps a token in a cookie; the daemon keeps only its hash
-- on a phone the board is one list grouped by state, `Needs me` first, and a task opens full screen with the reply box and the keys for its question above the keyboard
+- on a phone the board is one list grouped by state, `Needs me` first, and a task opens full screen with the reply box and the keys for its question above the keyboard, or the card of an `AskUserQuestion` dialog
 - `hc devices` lists the paired devices, `hc devices rm phone` unpairs one
 - a device that does not reach the board for 90 days is unpaired on its own, and needs a new code
 - hooks and pairing stay on the computer: a paired device cannot pair another

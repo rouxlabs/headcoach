@@ -117,6 +117,8 @@ type Server struct {
 	attachCheck time.Duration
 	// clearWait is how long a reset waits for the cleared session to come back before it briefs it.
 	clearWait time.Duration
+	// answerWait is how long an answer to a dialog waits before it reads the terminal back, after a key.
+	answerWait time.Duration
 
 	// Token is what hc, the hooks and the status line send to reach the board; anything else needs a paired
 	// device, or to run as you on this computer. Empty lets no one in by token.
@@ -131,13 +133,17 @@ type Server struct {
 	lastReconcile float64
 	pair          pairing
 	fallback      fallback
+
+	// answering holds the tasks an answer types in, see answer.
+	answering map[string]bool
 }
 
 // New builds the daemon over an open store.
 func New(cfg *config.Config, st *store.Store, tm Tmux) *Server {
 	return &Server{cfg: cfg, st: st, board: board.New(st, cfg), tmux: tm, Herdr: &herdr.Client{}, Ask: ask.Run,
 		Log: transcript.Log, AttachProcess: attachProcess, attachCheck: attachCheck, Inspect: review.InspectCached,
-		PRState: review.StateOf, clearWait: 15 * time.Second, PeerIsYou: peerIsYou}
+		PRState: review.StateOf, clearWait: 15 * time.Second, PeerIsYou: peerIsYou,
+		answerWait: 150 * time.Millisecond, answering: map[string]bool{}}
 }
 
 // httpError is an error with the status the client should get.
@@ -207,6 +213,11 @@ func (s *Server) Handler() http.Handler {
 	})
 	locked("GET /api/tasks/{id}/screen", s.screen)
 	locked("POST /api/tasks/{id}/keys", s.keys)
+	// An answer reads the terminal back after each step: it locks only while it reads the board or records.
+	mux.HandleFunc("POST /api/tasks/{id}/answer", func(w http.ResponseWriter, r *http.Request) {
+		value, err := s.answer(r)
+		respond(w, value, err)
+	})
 	locked("POST /api/tasks/{id}/focus", s.focus)
 	locked("POST /api/tasks/{id}/adopt", s.adopt)
 	locked("POST /api/pair/code", s.pairCode)
@@ -832,6 +843,10 @@ func (s *Server) view(task *store.Task, detail bool) (*api.Task, error) {
 	if sess != nil && !out.CanReply {
 		d.Screen = s.screenText(sess)
 	}
+	if sess != nil && task.State == "needs" && task.AskKind == "dialog" {
+		d.Questions = task.Asked()
+	}
+	d.CanType = sess != nil && sess.Pane != ""
 	d.Handoff = s.readHandoff(task.ID)
 	return out, nil
 }
@@ -1439,6 +1454,9 @@ func (s *Server) reply(r *http.Request) (any, error) {
 	if text == "" {
 		return nil, fail(400, "The message is empty")
 	}
+	if err := s.idle(task.ID); err != nil {
+		return nil, err
+	}
 	from, err := s.caller(r)
 	if err != nil {
 		return nil, err
@@ -1581,20 +1599,15 @@ func (s *Server) keys(r *http.Request) (any, error) {
 	if !ok {
 		return nil, fail(400, "Send a list of key names")
 	}
-	// Keys carry no label, and answer a permission prompt as you would: a session presses them only in
-	// the tasks it drives, at any depth.
 	from, err := s.caller(r)
 	if err != nil {
 		return nil, err
 	}
-	if from.kind != board.FromYou {
-		drives, err := s.drives(from.task, task)
-		if err != nil {
-			return nil, err
-		}
-		if !drives {
-			return nil, fail(403, "A session presses keys only in the tasks it drives: send words with hc reply instead")
-		}
+	if err := s.pressesFrom(from, task); err != nil {
+		return nil, err
+	}
+	if err := s.idle(task.ID); err != nil {
+		return nil, err
 	}
 	sess, err := s.reachable(task.ID)
 	if err != nil {

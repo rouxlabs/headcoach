@@ -3,6 +3,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -46,6 +47,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     source     TEXT NOT NULL DEFAULT 'manual',
     ask        TEXT NOT NULL DEFAULT '',
     ask_kind   TEXT NOT NULL DEFAULT '',
+    questions  TEXT NOT NULL DEFAULT '',
     last       TEXT NOT NULL DEFAULT '',
     remote     TEXT NOT NULL DEFAULT '',
     persona    TEXT NOT NULL DEFAULT '',
@@ -225,6 +227,32 @@ type Task struct {
 	SeenAt    float64 `json:"seen_at"`
 	CreatedAt float64 `json:"created_at"`
 	UpdatedAt float64 `json:"updated_at"`
+	// Questions are those of the AskUserQuestion dialog the task waits on, as JSON, see Asked. Empty:
+	// none. Only the detail of a task carries them, the board polls the list.
+	Questions string `json:"-"`
+}
+
+// Question is one question of an AskUserQuestion dialog, as the agent asked it.
+type Question struct {
+	Question    string   `json:"question"`
+	Header      string   `json:"header"`
+	Options     []Option `json:"options"`
+	MultiSelect bool     `json:"multi_select"`
+}
+
+// Option is one of the answers a Question offers.
+type Option struct {
+	Label       string `json:"label"`
+	Description string `json:"description"`
+}
+
+// Asked returns the questions of the dialog the task waits on, none when it waits on no such dialog.
+func (t *Task) Asked() []Question {
+	var questions []Question
+	if t.Questions == "" || json.Unmarshal([]byte(t.Questions), &questions) != nil {
+		return nil
+	}
+	return questions
 }
 
 // Session is one Claude Code session. A task can have several over its life.
@@ -310,6 +338,7 @@ func Open(path string) (*Store, error) {
 		{"tasks", "pinned_at", "REAL NOT NULL DEFAULT 0"},
 		{"tasks", "delete_at", "REAL NOT NULL DEFAULT 0"},
 		{"tasks", "seen_at", "REAL NOT NULL DEFAULT 0"},
+		{"tasks", "questions", "TEXT NOT NULL DEFAULT ''"},
 		{"schedules", "timer", "INTEGER NOT NULL DEFAULT 0"},
 		{"schedules", "model", "TEXT NOT NULL DEFAULT ''"},
 		{"schedules", "effort", "TEXT NOT NULL DEFAULT ''"},
@@ -379,7 +408,7 @@ func (s *Store) addColumn(table, column, decl string) error {
 
 // --- tasks ---------------------------------------------------------------------------
 
-const taskColumns = "id, title, prompt, state, cwd, repo, branch, profile, source, ask, ask_kind, last, remote," +
+const taskColumns = "id, title, prompt, state, cwd, repo, branch, profile, source, ask, ask_kind, questions, last, remote," +
 	" persona, waiting, base, ends_at, model, effort, schedule, hidden, parent, pinned_at, delete_at, seen_at, created_at," +
 	" updated_at"
 
@@ -388,7 +417,7 @@ type scanner interface{ Scan(dest ...any) error }
 func scanTask(row scanner) (*Task, error) {
 	var t Task
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.State, &t.Cwd, &t.Repo, &t.Branch, &t.Profile, &t.Source,
-		&t.Ask, &t.AskKind, &t.Last, &t.Remote, &t.Persona, &t.Waiting, &t.Base, &t.EndsAt, &t.Model, &t.Effort, &t.Schedule, &t.Hidden, &t.Parent, &t.PinnedAt, &t.DeleteAt,
+		&t.Ask, &t.AskKind, &t.Questions, &t.Last, &t.Remote, &t.Persona, &t.Waiting, &t.Base, &t.EndsAt, &t.Model, &t.Effort, &t.Schedule, &t.Hidden, &t.Parent, &t.PinnedAt, &t.DeleteAt,
 		&t.SeenAt, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -451,8 +480,8 @@ func (s *Store) CreateTask(t Task, by string) (*Task, error) {
 		t.Source = "manual"
 	}
 	_, err := s.Exec(
-		"INSERT INTO tasks ("+taskColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		t.ID, t.Title, t.Prompt, t.State, t.Cwd, t.Repo, t.Branch, t.Profile, t.Source, t.Ask, t.AskKind, t.Last,
+		"INSERT INTO tasks ("+taskColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		t.ID, t.Title, t.Prompt, t.State, t.Cwd, t.Repo, t.Branch, t.Profile, t.Source, t.Ask, t.AskKind, t.Questions, t.Last,
 		t.Remote, t.Persona, t.Waiting, t.Base, t.EndsAt, t.Model, t.Effort, t.Schedule, false, t.Parent, 0, 0, 0, now, now,
 	)
 	if err != nil {
@@ -467,7 +496,7 @@ func (s *Store) CreateTask(t Task, by string) (*Task, error) {
 // taskFields are the columns UpdateTask may change.
 var taskFields = map[string]bool{
 	"title": true, "prompt": true, "state": true, "cwd": true, "repo": true, "branch": true, "profile": true,
-	"source": true, "ask": true, "ask_kind": true, "last": true, "remote": true, "persona": true,
+	"source": true, "ask": true, "ask_kind": true, "questions": true, "last": true, "remote": true, "persona": true,
 	"waiting": true, "base": true, "ends_at": true, "hidden": true, "parent": true, "delete_at": true,
 }
 
@@ -515,6 +544,10 @@ func (s *Store) SetState(id, state, by string, fields Fields) (bool, error) {
 	}
 	if state != "needs" {
 		set["ask"], set["ask_kind"] = "", ""
+	}
+	// The questions belong to the ask they came with: a new ask without them, or none, drops them.
+	if _, asks := fields["ask"]; state != "needs" || asks {
+		set["questions"] = ""
 	}
 	for name, value := range fields {
 		set[name] = value

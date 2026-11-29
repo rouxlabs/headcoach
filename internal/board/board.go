@@ -569,15 +569,20 @@ func (b *Board) onPreToolUse(p Payload, sess *store.Session) error {
 	}
 	switch tool {
 	case "AskUserQuestion":
-		ask := ""
-		if questions, _ := input["questions"].([]any); len(questions) > 0 {
-			first, _ := questions[0].(map[string]any)
-			ask, _ = first["question"].(string)
+		ask := "The agent has a question"
+		questions, complete := askedQuestions(input["questions"])
+		if len(questions) > 0 && questions[0].Question != "" {
+			ask = questions[0].Question
 		}
-		if ask == "" {
-			ask = "The agent has a question"
+		fields := store.Fields{"ask": Clip(ask, 300), "ask_kind": "dialog"}
+		if complete {
+			raw, err := json.Marshal(questions)
+			if err != nil {
+				return err
+			}
+			fields["questions"] = string(raw)
 		}
-		_, err = b.st.SetState(task.ID, "needs", "hook", store.Fields{"ask": Clip(ask, 300), "ask_kind": "dialog"})
+		_, err = b.st.SetState(task.ID, "needs", "hook", fields)
 		return err
 	case "ExitPlanMode":
 		_, err = b.st.SetState(task.ID, "needs", "hook",
@@ -609,6 +614,29 @@ func (b *Board) onPreToolUse(p Payload, sess *store.Session) error {
 	}
 	_, err = b.st.SetState(task.ID, "running", "hook", fields)
 	return err
+}
+
+// askedQuestions reads the questions of an AskUserQuestion call, and tells whether each has its text and
+// its options: the web board answers only such a dialog, as a whole.
+func askedQuestions(value any) ([]store.Question, bool) {
+	items, _ := value.([]any)
+	var out []store.Question
+	complete := len(items) > 0
+	for _, item := range items {
+		q, _ := item.(map[string]any)
+		question := store.Question{Question: strings.TrimSpace(text(q["question"])), Header: text(q["header"])}
+		question.MultiSelect, _ = q["multiSelect"].(bool)
+		options, _ := q["options"].([]any)
+		for _, o := range options {
+			option, _ := o.(map[string]any)
+			if label := text(option["label"]); label != "" {
+				question.Options = append(question.Options, store.Option{Label: label, Description: text(option["description"])})
+			}
+		}
+		complete = complete && question.Question != "" && len(question.Options) > 0
+		out = append(out, question)
+	}
+	return out, complete
 }
 
 // agentPersona records the persona a sub-agent takes on when it loads a skill that matches the pattern.

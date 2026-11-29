@@ -1,0 +1,15 @@
+
+Co dziala dobrze w nowej karcie pytania?
+
+↑ 2. [ ] Opisy opcji
+         Opis widac pod kazda etykieta
+  3. [ ] Pole Other
+         Klawiatura nie zamyka sie przy odswiezaniu
+❯ 4. [ ] Linki
+         URL w tresci pytania jest klikalny
+     Submit
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  6. Chat about this
+ ↑ 1 more line
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel
+
