@@ -1066,3 +1066,25 @@ func TestModelAndEffort(t *testing.T) {
 		}
 	}
 }
+
+// The daemon closes what an older hc left open to the other accounts of the computer.
+func TestServeClosesTheStateToOthers(t *testing.T) {
+	f := newFixture(t)
+	state := config.StateDir()
+	handoffs := filepath.Dir(f.cfg.HandoffPath("x"))
+	for _, dir := range []string{state, handoffs} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.Chmod(dir, 0o755)
+	}
+	if err := os.WriteFile(install.LogPath(), []byte("log"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	closeState(f.cfg)
+	for path, want := range map[string]os.FileMode{state: 0o700, handoffs: 0o700, install.LogPath(): 0o600} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: %v, %v", path, info, err)
+		}
+	}
+}

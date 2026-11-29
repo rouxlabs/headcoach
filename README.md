@@ -281,6 +281,7 @@ Then:
 - the daemon listens on `127.0.0.1` only: nothing outside the computer reaches it
 - even on the computer, a request needs the daemon's token, a paired device, or to come from a program that runs as you
 - the token lives in `~/.local/state/headcoach/token`, readable by you only, a new one each time the daemon starts, written again when it goes missing; `hc`, the hooks and the status line script send it
+- the board's state, `~/.local/state/headcoach`, is readable by you only: its database, its log, the handoffs and the token
 - another account on the computer, or a proxy that passes on the requests of other devices, as `tailscale serve` does, gets nothing without a pairing
 - a tunnel or port forward you open yourself lets in, as you, whoever reaches its other end
 - the daemon tells who runs a client on Linux and macOS; a browser it cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`

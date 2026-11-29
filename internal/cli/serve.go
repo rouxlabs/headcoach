@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -39,6 +41,7 @@ func cmdServe(e *env, p parsed) error {
 		return err
 	}
 	defer st.Close()
+	closeState(cfg)
 
 	tm := &tmux.Client{}
 	if cfg.PrivateTmux {
@@ -82,6 +85,20 @@ func cmdServe(e *env, p parsed) error {
 		return err
 	}
 	return nil
+}
+
+// closeState makes what the board keeps readable by you only: the state directory, the daemon's log and
+// the handoffs, which an older hc left open to the other accounts of the computer.
+func closeState(cfg *config.Config) {
+	for path, mode := range map[string]os.FileMode{
+		config.StateDir():                  0o700,
+		filepath.Dir(cfg.HandoffPath("x")): 0o700,
+		install.LogPath():                  0o600,
+	} {
+		if err := os.Chmod(path, mode); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("cannot close %s to the other accounts: %v", path, err)
+		}
+	}
 }
 
 // logged prints one line per request.

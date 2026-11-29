@@ -61,10 +61,10 @@ func (s *Server) initHandoff(r *http.Request) (any, error) {
 		return nil, err
 	}
 	path := s.cfg.HandoffPath(task.ID)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	fh, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	fh, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err == nil {
 		_, err = fh.WriteString(handoff.Template)
 		if closeErr := fh.Close(); err == nil {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -248,6 +249,23 @@ type Session struct {
 // Fields names the columns of a task to change, with their new values.
 type Fields map[string]any
 
+// private makes the database file, and the journal SQLite keeps beside it, readable by you only: it holds
+// every prompt and message of the board. SQLite gives the journal the mode of the database.
+func private(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if fh, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+		return fh.Close()
+	}
+	for _, file := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(file, 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 // Store wraps the database. Ad hoc statements go through the embedded *sql.DB.
 type Store struct {
 	*sql.DB
@@ -256,7 +274,7 @@ type Store struct {
 // Open opens the database at path, creating the file and the tables when missing. ":memory:" is for tests.
 func Open(path string) (*Store, error) {
 	if path != ":memory:" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		if err := private(path); err != nil {
 			return nil, err
 		}
 	}

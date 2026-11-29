@@ -2,6 +2,7 @@ package server
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,6 +22,12 @@ func TestHandoff(t *testing.T) {
 	// init writes the template once, and never over a handoff already there.
 	h = f.ok(f.post("/api/tasks/"+id+"/handoff", nil)).data
 	eq(t, h["text"], handoff.Template)
+	// Only you read it, as the rest of the board's state.
+	for p, want := range map[string]os.FileMode{path: 0o600, filepath.Dir(path): 0o700} {
+		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: %v, %v", p, info, err)
+		}
+	}
 	os.WriteFile(path, []byte(filled), 0o644)
 	h = f.ok(f.post("/api/tasks/"+id+"/handoff", nil)).data
 	eq(t, h["text"], filled)

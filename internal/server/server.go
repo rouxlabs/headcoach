@@ -1512,7 +1512,7 @@ func (s *Server) askTask(r *http.Request) (any, error) {
 	}
 	// The helper run needs a directory that exists and is not a project: the state directory will do.
 	cwd := filepath.Dir(s.cfg.DB)
-	if err := os.MkdirAll(cwd, 0o755); err != nil {
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		return nil, err
 	}
 	answer, err := s.Ask(s.cfg.Launcher(task.Profile), s.cfg.AskModel, ask.BuildPrompt(task, turns, question), cwd)

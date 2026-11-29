@@ -481,7 +481,7 @@ func ServiceInstall() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if err := os.MkdirAll(filepath.Dir(LogPath()), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(LogPath()), 0o700); err != nil {
 			return "", err
 		}
 		bootout()
