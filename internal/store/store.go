@@ -116,6 +116,8 @@ CREATE TABLE IF NOT EXISTS schedules (
     timer      INTEGER NOT NULL DEFAULT 0,
     model      TEXT NOT NULL DEFAULT '',
     effort     TEXT NOT NULL DEFAULT '',
+    sender     TEXT NOT NULL DEFAULT '',
+    sender_task TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS devices (
@@ -293,6 +295,8 @@ func Open(path string) (*Store, error) {
 		{"schedules", "timer", "INTEGER NOT NULL DEFAULT 0"},
 		{"schedules", "model", "TEXT NOT NULL DEFAULT ''"},
 		{"schedules", "effort", "TEXT NOT NULL DEFAULT ''"},
+		{"schedules", "sender", "TEXT NOT NULL DEFAULT ''"},
+		{"schedules", "sender_task", "TEXT NOT NULL DEFAULT ''"},
 		{"sessions", "socket", "TEXT NOT NULL DEFAULT ''"},
 		{"sessions", "window", "INTEGER NOT NULL DEFAULT 0"},
 		{"sessions", "cost", "REAL NOT NULL DEFAULT 0"},

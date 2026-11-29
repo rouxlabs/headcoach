@@ -265,6 +265,7 @@ Then:
 - `w` on the board opens the same view for the task under the cursor, or for its parent when it drives none; the web board shows it in the detail of a task that drives others
 - `hc reply` from inside a session puts its sender before the message: `[from task 1a2b3c4d] stop`, so the other session never takes it for your words
 - `hc new` from inside a session does the same to the task's first prompt
+- a schedule from inside a session does the same to each of its runs, and so does one whose prompt, directory, profile, model or effort another session changed; once you write its prompt yourself, its runs are yours again
 - a slash command keeps its place and the label goes before its arguments
 - a slash command runs as if you typed it, label or not: from inside a session, `hc reply` sends one only to the tasks that session drives, at any depth, and `/compact` to any
 - `hc new` from inside a session takes a bare slash command only for a task it drives, and a command followed by words for any; a schedule it writes takes only the latter
