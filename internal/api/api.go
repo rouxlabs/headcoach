@@ -93,6 +93,8 @@ type Task struct {
 	CanReply  bool     `json:"can_reply"`
 	// Pinned says the task is pinned to the top of the board; PinnedAt says since when.
 	Pinned bool `json:"pinned"`
+	// Master says the task is the one you talk to by voice; MasterAt says since when.
+	Master bool `json:"master"`
 	// TimerLeft is how many seconds the task's timer has left before it closes the task. Zero: no timer.
 	TimerLeft int `json:"timer_left"`
 	// DeleteLeft is how many seconds are left before the daemon deletes the task. Zero: it stays.

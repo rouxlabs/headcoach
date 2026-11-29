@@ -156,6 +156,7 @@ func init() {
 		{name: "move", args: task + " <state>", help: "move a task to another state: " + stateNames(), min: 2, max: -1, run: cmdMove},
 		{name: "pin", args: task, help: "pin a task to the top of the board, under the tasks pinned before it", min: 1, max: 1, run: cmdPin},
 		{name: "unpin", args: task, help: "take a task's pin off", min: 1, max: 1, run: cmdUnpin},
+		{name: "master", args: "[" + task + " | off]", help: "print the master, the task you talk to by voice; a task makes it the master, off takes the mark off", max: 1, run: cmdMaster, flags: []flag{jsonFlag}},
 		{name: "adopt", args: task, help: "move a session from your tmux into the board's own tmux", min: 1, max: 1, run: cmdAdopt},
 		{name: "screen", args: task, help: "print what a task's terminal is showing", min: 1, max: 1, run: cmdScreen},
 		{name: "keys", args: task + " <key>...", help: "press keys in a task's terminal to answer a dialog, e.g. Down Enter; from a session, only in the tasks it drives", min: 2, max: -1, run: cmdKeys},
@@ -425,7 +426,7 @@ func cmdLs(e *env, p parsed) error {
 			format.Human(t.Age), format.Human(t.Idle),
 			e.paint(fmt.Sprintf("%9s", format.ContextCell(t.Context)), format.ContextLevel(t.Context)),
 			in, out, cache, format.Money(t.Cost), timer,
-			schedule, format.PinMark(t)+t.Title, closed)
+			schedule, format.PinMark(t)+format.MasterMark(t)+t.Title, closed)
 		if t.State == "needs" {
 			e.printf("%s\n", e.paint(fmt.Sprintf("%-*s? %s", 149+width, "", t.Ask), "needs"))
 		}
@@ -842,6 +843,34 @@ func pinTask(e *env, id string, pin bool) error {
 		done = "pinned to the top"
 	}
 	e.printf("%s  %s  %s\n", t.Short, done, t.Title)
+	return nil
+}
+
+func cmdMaster(e *env, p parsed) error {
+	var out struct {
+		Task *api.Task `json:"task"`
+	}
+	var err error
+	switch {
+	case len(p.args) == 0:
+		err = e.client.Call("GET", "/api/master", nil, &out)
+	case p.args[0] == "off":
+		err = e.client.Call("DELETE", "/api/master", nil, &out)
+	default:
+		err = e.client.Call("PUT", "/api/master", map[string]string{"task": p.args[0]}, &out)
+	}
+	if err != nil {
+		return err
+	}
+	if p.has("json") {
+		return e.json(out)
+	}
+	if out.Task == nil {
+		e.printf("No task is the master now\n")
+		return nil
+	}
+	t := out.Task
+	e.printf("%s  %s  %s%s\n", t.Short, e.paint(t.StateName, t.State), format.MasterMark(t), t.Title)
 	return nil
 }
 

@@ -8,6 +8,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 - the web board turns URLs into links that open in a new tab, bare ones included
 - the web task panel answers an `AskUserQuestion` dialog with a card: a button per option, checkboxes for a multi-select question, an Other field and one Send, also `POST /api/tasks/<id>/answer`, which from a session works only on the tasks it drives
+- one task can be the master, the task you talk to by voice: `hc master <task>` sets it, `hc master off` takes it off, the board and `hc ls` mark it ◆, the web board tags it `master`, and a `/clear` keeps it on the session
 
 ## [1.4.0] - 2026-11-30
 

@@ -128,6 +128,7 @@ Then:
 - `hc team [<id>]` shows the tasks a task drives, where each stands, and what waits on you among them
 - `hc rm <id>` deletes a task from the board, with the tasks under it; the Claude sessions stay
 - `hc pin <id>` pins a task to the top of the board, under those pinned before it, `hc unpin <id>` takes the pin off; `hc ls` marks its title with ▲, the web board tags it `pinned`, and its panel has a Pin to top button
+- `hc master <id>` makes a task the master, the one you talk to by voice, `hc master` prints it, `hc master off` takes the mark off; the board and `hc ls` mark its title with ◆, see [Talk by voice](#talk-by-voice)
 - `hc move <id> <state>` moves a session, the state as the board shows it, `Running` or `Needs me`, and `Parked` closes it
 - `hc adopt <id>` moves a session from your tmux into the board's
 - `hc limits` shows each limit and when it resets
@@ -281,6 +282,17 @@ Then:
 - the last line on the board, `hc show`, the detail and the web board name the sender of each labeled message: `coord`, `task`, `other` or `hc`
 - `hc keys` cannot carry a label: the board records who pressed them, and from inside a session it works only on the tasks that session drives, at any depth
 - the label keeps honest agents apart, not hostile ones: anything that runs as you can read the token and reach the daemon
+
+## Talk by voice
+
+- one task at a time is the master: the one you talk to by voice, from a phone or a desktop push-to-talk
+- it drives the other tasks as a [coordinator](#coordinators) does; brief it in its prompt or profile to answer in a few spoken sentences, also when a task it drives has news, and to put the long version in a `<details>` block
+- `hc master <task>` makes a task the master, `hc master` prints it, `hc master off` takes the mark off; `hc master self` from inside a session
+- a session moves the mark only between itself and the tasks it drives: your words by voice go to the master, so it never takes the mark from, or off, a task it does not drive
+- the mark follows the session: a `/clear` moves it to the new task, and `hc reset` keeps the task, so a client never needs a task id
+- the board and `hc ls` mark its title with ◆, after the ▲ of a pin, and the web board tags it `master`
+- a client talks to the daemon over the API, on the computer or from a [paired device](#from-your-phone), like every other route
+- `GET /api/master` answers `{"task": <task>}`, 404 without a master; `PUT /api/master` with `{"task": "<id>"}` sets it, `DELETE /api/master` takes it off
 
 ## From your phone
 

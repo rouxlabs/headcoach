@@ -238,6 +238,32 @@ func TestLs(t *testing.T) {
 	}
 }
 
+func TestMaster(t *testing.T) {
+	f := newFixture(t)
+	if code, _, errOut := f.hc("master"); code != 1 || !strings.Contains(errOut, "hc master <task>") {
+		t.Errorf("master without one gave %d %q", code, errOut)
+	}
+	f.hook("UserPromptSubmit", "mast0001", "%1", map[string]any{"prompt": "drive the others"})
+	if out := f.ok("master", "mast"); out != "mast0001  Running  ◆ drive the others\n" {
+		t.Errorf("master <task> printed %q", out)
+	}
+	if out := f.ok("master"); out != "mast0001  Running  ◆ drive the others\n" {
+		t.Errorf("master printed %q", out)
+	}
+	if lines := strings.Split(f.ok("ls"), "\n"); !strings.HasSuffix(lines[1], "  ◆ drive the others") {
+		t.Errorf("ls with a master:\n%s", strings.Join(lines, "\n"))
+	}
+	var shown struct {
+		Task api.Task `json:"task"`
+	}
+	if err := json.Unmarshal([]byte(f.ok("master", "--json")), &shown); err != nil || !shown.Task.Master {
+		t.Errorf("master --json: %+v, %v", shown, err)
+	}
+	if out := f.ok("master", "off"); out != "No task is the master now\n" {
+		t.Errorf("master off printed %q", out)
+	}
+}
+
 // A reply an agent sends from its session reaches the other task with a label, and show names the sender.
 func TestReplyFromAnotherTask(t *testing.T) {
 	f := newFixture(t)

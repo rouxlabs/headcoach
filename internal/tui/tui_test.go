@@ -1264,6 +1264,16 @@ func TestPinATask(t *testing.T) {
 	}
 }
 
+func TestTheMasterIsMarked(t *testing.T) {
+	d := newDaemon(t)
+	master := task("mast0001", "running", 9)
+	master.MasterAt, master.PinnedAt = 100, 100
+	m := loaded(t, d, task("run00001", "running", 5), master)
+	if !strings.Contains(m.View(), "▲ ◆ title mast0001") || strings.Contains(m.View(), "◆ title run00001") {
+		t.Fatalf("the master is not marked:\n%s", m.View())
+	}
+}
+
 func TestSelectEscapeAndFailures(t *testing.T) {
 	d := newDaemon(t)
 	m := loaded(t, d, task("run00001", "running", 5), task("gone0001", "running", 5))
