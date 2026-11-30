@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -32,16 +33,18 @@ import (
 
 // fakeTmux is a tmux where every pane it was told about exists, and that remembers what was typed.
 type fakeTmux struct {
-	panes map[string]bool
-	sent  []string
+	panes  map[string]bool
+	sent   []string
+	screen string            // what its panes show, "the screen" unless set
+	onSend func(text string) // what the session does with a message typed into it
 }
 
 func (f *fakeTmux) Installed() bool                                     { return true }
 func (f *fakeTmux) Available() bool                                     { return true }
 func (f *fakeTmux) Panes(socket string) map[string]bool                 { return f.panes }
 func (f *fakeTmux) RenameWindow(pane, name, socket string)              {}
-func (f *fakeTmux) Capture(pane, socket string) string                  { return "the screen\n" }
-func (f *fakeTmux) CaptureStyled(pane, socket string) string            { return "the screen\n" }
+func (f *fakeTmux) Capture(pane, socket string) string                  { return cmp.Or(f.screen, "the screen\n") }
+func (f *fakeTmux) CaptureStyled(pane, socket string) string            { return f.Capture(pane, socket) }
 func (f *fakeTmux) KillPane(pane, socket string)                        { delete(f.panes, pane) }
 func (f *fakeTmux) SendKeys(pane string, keys []string, s string) error { return tmux.CheckKeys(keys) }
 func (f *fakeTmux) TypeText(pane, text, socket string) error            { return nil }
@@ -51,6 +54,9 @@ func (f *fakeTmux) NewSession(w tmux.Window) (string, error)            { return
 
 func (f *fakeTmux) SendText(pane, text, socket string) error {
 	f.sent = append(f.sent, pane+"|"+text)
+	if f.onSend != nil {
+		f.onSend(text)
+	}
 	return nil
 }
 
@@ -264,6 +270,11 @@ func TestTalk(t *testing.T) {
 	os.WriteFile(transcript, nil, 0o644)
 	f.hook("UserPromptSubmit", "mast0001", "%1", map[string]any{"prompt": "drive the others", "transcript_path": transcript})
 	f.ok("master", "mast0001")
+	// Words would be lost on a screen where something covers the prompt.
+	if code, _, errOut := f.hc("talk", "--no-wait", "hello"); code != 1 || !strings.Contains(errOut, "The master's prompt is not on its screen") {
+		t.Errorf("talk on a covered prompt gave %d %q", code, errOut)
+	}
+	f.listens(transcript)
 	if out := f.ok("talk", "--no-wait", "are", "you", "there"); out != "mast0001  sent to the master\n" {
 		t.Errorf("talk --no-wait printed %q", out)
 	}
@@ -320,6 +331,7 @@ func TestTalkJSON(t *testing.T) {
 	os.WriteFile(transcript, nil, 0o644)
 	f.hook("UserPromptSubmit", "mast0001", "%1", map[string]any{"prompt": "drive", "transcript_path": transcript})
 	f.ok("master", "mast0001")
+	f.listens(transcript)
 	go func() {
 		f.waitMessages(1)
 		f.write(transcript, voiceLine("wrap up"), agentLine("Done."))
@@ -339,6 +351,17 @@ func TestTalkJSON(t *testing.T) {
 		events[1].Name != "say" || !strings.HasPrefix(string(events[1].Data), `{"text":"Done.","turn_end":true,`) ||
 		!strings.HasPrefix(lines[1], `{"event":"say","id":"`) {
 		t.Errorf("talk --json printed:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// listens shows Claude Code's prompt on the master's screen, and queues what is typed into it, as
+// Claude Code does while it works.
+func (f *fixture) listens(transcript string) {
+	rule := strings.Repeat("─", 40)
+	f.tmux.screen = "⏺ Done.\n\n" + rule + "\n❯ \n" + rule + "\n"
+	f.tmux.onSend = func(text string) {
+		raw, _ := json.Marshal(text)
+		f.write(transcript, fmt.Sprintf(`{"type":"queue-operation","operation":"enqueue","content":%s}`, raw))
 	}
 }
 

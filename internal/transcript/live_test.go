@@ -48,6 +48,8 @@ func TestPieces(t *testing.T) {
 		{`{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"sub-agent"}]}}`, nil},
 		{`{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"[voice] and now?"}}`, []Piece{{Kind: "queued", Text: "[voice] and now?"}}},
 		{`{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","isMeta":true,"prompt":"a sub-agent's report"}}`, nil},
+		{`{"type":"queue-operation","operation":"enqueue","timestamp":"2026-01-01T00:00:00.000Z","content":"[voice] status"}`, []Piece{{Kind: "enqueued", Text: "[voice] status"}}},
+		{`{"type":"queue-operation","operation":"remove","timestamp":"2026-01-01T00:00:00.000Z"}`, nil},
 		{`not json`, nil},
 	} {
 		if got := Pieces([]byte(c.line)); !reflect.DeepEqual(got, c.want) {

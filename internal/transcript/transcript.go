@@ -120,10 +120,12 @@ func clip(text string) string {
 
 // entry is the part of a transcript line this package looks at.
 type entry struct {
-	Type        string `json:"type"`
-	IsSidechain bool   `json:"isSidechain"`
-	IsMeta      bool   `json:"isMeta"`
-	IsSummary   bool   `json:"isCompactSummary"` // what Claude Code wrote for itself when it compacted
+	Type        string          `json:"type"`
+	IsSidechain bool            `json:"isSidechain"`
+	IsMeta      bool            `json:"isMeta"`
+	IsSummary   bool            `json:"isCompactSummary"` // what Claude Code wrote for itself when it compacted
+	Operation   string          `json:"operation"`        // of a queue-operation: what became of a message queued while it works
+	Content     json.RawMessage `json:"content"`          // of a queue-operation: the message
 	Message     *struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`

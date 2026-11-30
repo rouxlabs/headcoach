@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -83,12 +84,22 @@ const (
 func said(text string, end bool) heard { return heard{Name: "say", Text: text, TurnEnd: end} }
 func state(name, ask string) heard     { return heard{Name: "state", State: name, Ask: ask} }
 
-// liveMaster makes the live task s1 the master, and returns its transcript.
+// liveMaster makes the live task s1 the master, and returns its transcript. Its prompt is on screen,
+// and what is typed into it is queued, as Claude Code does while it works.
 func (f *fixture) liveMaster() string {
 	f.t.Helper()
 	f.live()
 	f.ok(f.do("PUT", "/api/master", obj{"task": "s1"}))
-	return filepath.Join(f.tmp, "s1.jsonl")
+	path := filepath.Join(f.tmp, "s1.jsonl")
+	f.tmux.screen = idleScreen
+	f.tmux.onSend = func(text string) { f.writes(path, enqueued(text)) }
+	return path
+}
+
+// enqueued is the line Claude Code writes when it queues a message.
+func enqueued(text string) string {
+	raw, _ := json.Marshal(text)
+	return fmt.Sprintf(`{"type":"queue-operation","operation":"enqueue","timestamp":"2026-01-01T00:00:00.000Z","content":%s}`, raw)
 }
 
 func TestTalkRefusals(t *testing.T) {
@@ -105,10 +116,47 @@ func TestTalkRefusals(t *testing.T) {
 	for _, from := range [][]string{{"X-HC-Session", "o1"}, {"X-HC-Task", "o1"}, {"X-HC-Agent", "1"}} {
 		f.wantError(f.do("POST", "/api/talk", obj{"text": "approve the merge"}, from...), 403)
 	}
+	// What covers its prompt would take the keys: a panel, a menu, or words of yours waiting there.
+	for screen, says := range map[string]string{
+		"  Status   Config   Usage\n\n  Version: 2.1.0\n  Esc to cancel\n":         "close what covers it",
+		"⏺ Done.\n" + rule + "\n❯ half a sentence\n" + rule + "\n":                 "Words wait in the master's prompt",
+		"Do you want to proceed?\n" + rule + "\n❯ 1. Yes\n  2. No\n" + rule + "\n": "close what covers it",
+	} {
+		f.tmux.screen = screen
+		if got := f.wantError(f.post("/api/talk", obj{"text": "hello"}), 409); !strings.Contains(got.str("error"), says) {
+			t.Errorf("on %q: %s", screen, got.raw)
+		}
+	}
+	f.tmux.screen = idleScreen
 	f.hook("Notification", "s1", obj{"notification_type": "permission_prompt", "message": "Allow Bash?"})
 	f.wantError(f.post("/api/talk", obj{"text": "hello"}), 409)
 	eq(t, len(f.tmux.sent), 0)
 	eq(t, f.count("messages"), 0)
+}
+
+// Words the master never takes are not delivered, and say so: what took the keys came up after the
+// look at its screen, or did not show. They are forgotten, and not in its log.
+func TestTalkNotDelivered(t *testing.T) {
+	f := newFixture(t)
+	path := f.liveMaster()
+	f.srv.talk.within = 100 * time.Millisecond
+	f.tmux.onSend = nil
+	_, cursor := f.heardSince("")
+	got := f.wantError(f.post("/api/talk", obj{"text": "are you there"}), 504)
+	eq(t, got.str("error"), "Not delivered: the master did not take your words within 100ms. Look at its screen")
+	eq(t, f.count("messages"), 0)
+	f.writes(path, voiced("are you there"))
+	f.srv.followMaster()
+	heardNow, _ := f.heardSince(cursor)
+	eq(t, len(heardNow), 0)
+	eq(t, len(f.srv.talk.taken), 0)
+	// A master that waits for you takes it at once, on its prompt hook: no queue.
+	f.tmux.onSend = func(text string) { go f.hook("UserPromptSubmit", "s1", obj{"prompt": text}) }
+	f.srv.talk.within = 5 * time.Second
+	if got := f.post("/api/talk", obj{"text": "now?"}); got.status != 202 {
+		t.Fatalf("talk answered %d %s", got.status, got.raw)
+	}
+	eq(t, f.count("messages"), 1)
 }
 
 func TestTalkTypesYourWordsAtOnce(t *testing.T) {
@@ -134,8 +182,11 @@ func TestTalkTypesYourWordsAtOnce(t *testing.T) {
 	// In Herdr, through its prompt.
 	f2 := newFixture(t)
 	f2.herdr.agents["/run/herdr.sock"] = map[string]herdr.Agent{"w1-p1": {Session: "h1"}}
-	f2.hook("UserPromptSubmit", "h1", obj{"prompt": "hello"}, "X-Herdr-Pane", "w1-p1", "X-Herdr-Socket", "/run/herdr.sock")
+	path := filepath.Join(f2.tmp, "h1.jsonl")
+	f2.writes(path)
+	f2.hook("UserPromptSubmit", "h1", obj{"prompt": "hello", "transcript_path": path}, "X-Herdr-Pane", "w1-p1", "X-Herdr-Socket", "/run/herdr.sock")
 	f2.st.SetMaster("h1")
+	f2.herdr.onPrompt = func(text string) { f2.writes(path, enqueued(text)) }
 	if got := f2.post("/api/talk", obj{"text": "status"}); got.status != 202 {
 		t.Fatalf("talk in Herdr answered %d %s", got.status, got.raw)
 	}

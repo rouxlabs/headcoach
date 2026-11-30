@@ -33,6 +33,7 @@ const (
 	talkReadLimit = 64 << 20               // the most of a transcript one look reads
 	talkEndWait   = 2 * time.Second        // how long a turn's end waits for the transcript to have its last words
 	talkHeardFor  = time.Hour              // how long a message waits to be given to the master
+	talkDeliver   = 5 * time.Second        // how long a talk waits for the master to take the words
 )
 
 // talkStates are the states of the master a client hears of. Backlog, where a cleared session waits
@@ -77,29 +78,31 @@ type talkHub struct {
 	mu     sync.Mutex
 	boot   string
 	seq    int64
-	events []talkEvent   // the last talkKept, oldest first
-	wake   chan struct{} // closed, then replaced, on each new event
-	quit   chan struct{} // closed when the daemon shuts down
-	once   sync.Once     // closes quit
-	since  float64       // when the daemon started: a session older than that is read from where it stands
-	wait   time.Duration // how long a turn's end waits for the transcript, talkEndWait but in tests
-	master string        // the task the reader follows
-	path   string        // the transcript it reads
-	offset int64         // where it reads next, the start of a line
-	held   *string       // the latest text block, until it is known whether the turn goes on
-	said   string        // the last text block said, as written
-	ended  bool          // a turn ended on the Stop hook's words: its text in the transcript is skipped
-	ending *string       // the last words of a turn that ended before the transcript had them
-	endsAt time.Time     // when that turn ended
-	sent   []spoken      // what you said that the master was not given yet, oldest first
-	given  []string      // prompts heard from the hook, squeezed, that the transcript has yet to show
-	open   bool          // the turn wrote text or ran a tool, and its turn_end did not go out yet
-	state  talkState     // the master's state last said
+	events []talkEvent     // the last talkKept, oldest first
+	wake   chan struct{}   // closed, then replaced, on each new event
+	quit   chan struct{}   // closed when the daemon shuts down
+	once   sync.Once       // closes quit
+	since  float64         // when the daemon started: a session older than that is read from where it stands
+	wait   time.Duration   // how long a turn's end waits for the transcript, talkEndWait but in tests
+	within time.Duration   // how long a talk waits to be taken, talkDeliver but in tests
+	taken  map[string]bool // the talks waiting to be taken, true once the master took them
+	master string          // the task the reader follows
+	path   string          // the transcript it reads
+	offset int64           // where it reads next, the start of a line
+	held   *string         // the latest text block, until it is known whether the turn goes on
+	said   string          // the last text block said, as written
+	ended  bool            // a turn ended on the Stop hook's words: its text in the transcript is skipped
+	ending *string         // the last words of a turn that ended before the transcript had them
+	endsAt time.Time       // when that turn ended
+	sent   []spoken        // what you said that the master was not given yet, oldest first
+	given  []string        // prompts heard from the hook, squeezed, that the transcript has yet to show
+	open   bool            // the turn wrote text or ran a tool, and its turn_end did not go out yet
+	state  talkState       // the master's state last said
 }
 
 func newTalkHub() *talkHub {
 	return &talkHub{boot: strconv.FormatInt(time.Now().UnixNano(), 36), wake: make(chan struct{}),
-		quit: make(chan struct{}), since: store.Now(), wait: talkEndWait}
+		quit: make(chan struct{}), since: store.Now(), wait: talkEndWait, within: talkDeliver, taken: map[string]bool{}}
 }
 
 // cursor names an event.
@@ -211,12 +214,51 @@ func (h *talkHub) forget(talk string) {
 }
 
 // hear says heard for each message you said that the master was given, oldest first: a prompt, or
-// several queued messages Claude Code gave it at once. Each message is one line that starts with its
-// label, so the given text is cut at each label: "yes" is not heard in "yes please".
+// several queued messages Claude Code gave it at once.
 func (h *talkHub) hear(given string) {
 	if len(h.sent) == 0 {
 		return
 	}
+	parts := voiceParts(given)
+	var waiting []spoken
+	for _, m := range h.sent {
+		said := squeeze(board.VoiceLabel + m.text)
+		if parts[said] == 0 {
+			waiting = append(waiting, m)
+			continue
+		}
+		parts[said]--
+		h.took(m.talk)
+		h.publish("heard", talkHeard{Talk: m.talk, Text: m.text, At: time.Now().Unix()})
+	}
+	h.sent = waiting
+}
+
+// queued notes the messages you said that Claude Code queued while the master works: it took them,
+// and gives them to the master at its next step, when they are heard.
+func (h *talkHub) queued(given string) {
+	parts := voiceParts(given)
+	for _, m := range h.sent {
+		if took, waits := h.taken[m.talk]; !waits || took {
+			continue // the same words said before were taken already
+		}
+		if said := squeeze(board.VoiceLabel + m.text); parts[said] > 0 {
+			parts[said]--
+			h.took(m.talk)
+		}
+	}
+}
+
+// took marks a talk as taken by the master, when a talk waits for it.
+func (h *talkHub) took(talk string) {
+	if _, waits := h.taken[talk]; waits {
+		h.taken[talk] = true
+	}
+}
+
+// voiceParts counts the messages you said in a text the master was given, squeezed. Each message is one
+// line that starts with its label, so the text is cut at each label: "yes" is not in "yes please".
+func voiceParts(given string) map[string]int {
 	label := strings.TrimSpace(board.VoiceLabel)
 	parts := map[string]int{}
 	for _, line := range strings.Split(given, "\n") {
@@ -230,17 +272,7 @@ func (h *talkHub) hear(given string) {
 			line = line[:at]
 		}
 	}
-	var waiting []spoken
-	for _, m := range h.sent {
-		said := squeeze(board.VoiceLabel + m.text)
-		if parts[said] == 0 {
-			waiting = append(waiting, m)
-			continue
-		}
-		parts[said]--
-		h.publish("heard", talkHeard{Talk: m.talk, Text: m.text, At: time.Now().Unix()})
-	}
-	h.sent = waiting
+	return parts
 }
 
 // squeeze puts a text on one line, its whitespace squeezed, to compare two copies of it.
@@ -469,6 +501,8 @@ func (h *talkHub) take(piece transcript.Piece) {
 		}
 		h.ended = false
 		h.hear(piece.Text)
+	case "enqueued":
+		h.queued(piece.Text)
 	case "queued":
 		// Given while it works: its answer comes in the same turn.
 		if !h.ended {
@@ -498,65 +532,119 @@ func (s *Server) talkBegin(text string) (talk, cursor string) {
 	if master := s.follow(); master != nil {
 		s.sayState(master)
 	}
-	return h.expect(text), h.cursor(h.seq)
+	talk = h.expect(text)
+	h.taken[talk] = false
+	return talk, h.cursor(h.seq)
 }
 
-// talkForget drops a message that could not be typed.
+// talkForget drops a message that could not be typed, or that the master did not take.
 func (s *Server) talkForget(talk string) {
 	s.talk.mu.Lock()
 	defer s.talk.mu.Unlock()
 	s.talk.forget(talk)
+	delete(s.talk.taken, talk)
+}
+
+// talkTaken waits until the master took a message you said: its prompt hook or its transcript shows
+// it, or Claude Code queued it while the master works. False when it did not within talkDeliver: the
+// keys went to something else on its screen, or nowhere. The caller holds no lock.
+func (s *Server) talkTaken(talk string) bool {
+	h := s.talk
+	h.mu.Lock()
+	until := time.Now().Add(h.within)
+	h.mu.Unlock()
+	for {
+		s.followMaster()
+		h.mu.Lock()
+		took := h.taken[talk]
+		if took || !time.Now().Before(until) {
+			delete(h.taken, talk)
+			h.mu.Unlock()
+			return took
+		}
+		h.mu.Unlock()
+		select {
+		case <-h.quit:
+		case <-time.After(talkEvery / 8):
+		}
+	}
 }
 
 // --- the API -------------------------------------------------------------------------
 
-// postTalk types what you said into the master's session, and answers 202 at once with the cursor to
-// follow its answer from.
+// postTalk types what you said into the master's session, and answers 202 with the cursor to follow
+// its answer from once the master took it, within a second most of the time.
 func (s *Server) postTalk(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
-	value, err := s.talkTo(r)
+	told, err := s.talkTo(r)
 	s.mu.Unlock()
+	if err == nil && !s.talkTaken(told.talk) {
+		s.talkForget(told.talk)
+		err = fail(504, "Not delivered: the master did not take your words within %s. Look at its screen", s.talk.within)
+	}
+	if err == nil {
+		s.mu.Lock()
+		err = s.talkRecord(told)
+		s.mu.Unlock()
+	}
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, value)
+	writeJSON(w, http.StatusAccepted, map[string]string{"task": told.master.ID, "talk": told.talk, "cursor": told.cursor})
 }
 
-func (s *Server) talkTo(r *http.Request) (any, error) {
+// told is a message typed into the master's session.
+type told struct {
+	master             *store.Task
+	from               sender
+	text, talk, cursor string
+}
+
+func (s *Server) talkTo(r *http.Request) (told, error) {
 	data, err := body(r)
 	if err != nil {
-		return nil, err
+		return told{}, err
 	}
 	// One line: it is how the message is found again in the transcript.
 	text := oneLine(str(data, "text"))
 	if text == "" {
-		return nil, fail(400, "Nothing was said")
+		return told{}, fail(400, "Nothing was said")
 	}
 	master, err := s.st.Master()
 	if err != nil {
-		return nil, err
+		return told{}, err
 	}
 	if master == nil {
-		return nil, errNoMaster
+		return told{}, errNoMaster
 	}
 	sess, err := s.reachable(master.ID)
 	if err != nil {
-		return nil, err
+		return told{}, err
 	}
 	if sess == nil {
-		return nil, fail(409, "The master has no live session: start it with hc start %s", board.Short(master.ID))
+		return told{}, fail(409, "The master has no live session: start it with hc start %s", board.Short(master.ID))
 	}
 	if isDialog(master) {
-		return nil, fail(409, "The master shows a dialog: answer it first")
+		return told{}, fail(409, "The master shows a dialog: answer it first")
+	}
+	// What covers its prompt, such as a panel, a menu or a dialog, would take the keys: the words would be lost.
+	if sess.Pane != "" {
+		typed, shown := promptBox(s.tmux.CaptureStyled(sess.Pane, sess.Socket))
+		if !shown {
+			return told{}, fail(409, "The master's prompt is not on its screen: close what covers it, a panel, a menu or a dialog, then talk again")
+		}
+		if typed != "" {
+			return told{}, fail(409, "Words wait in the master's prompt: send or clear them, then talk again")
+		}
 	}
 	from, err := s.caller(r)
 	if err != nil {
-		return nil, err
+		return told{}, err
 	}
 	// [voice] says the words are yours: an agent's words never pass for them.
 	if from.kind != board.FromYou {
-		return nil, fail(403, "Only you talk to the master by voice; from a session, send it a message with hc reply %s",
+		return told{}, fail(403, "Only you talk to the master by voice; from a session, send it a message with hc reply %s",
 			board.Short(master.ID))
 	}
 	talk, cursor := s.talkBegin(text)
@@ -569,15 +657,17 @@ func (s *Server) talkTo(r *http.Request) (any, error) {
 	}
 	if err != nil {
 		s.talkForget(talk)
-		return nil, fail(502, "The message could not be typed: %v", err)
+		return told{}, fail(502, "The message could not be typed: %v", err)
 	}
-	if err := s.record(master, from, "voice", text); err != nil {
-		return nil, err
+	return told{master, from, text, talk, cursor}, nil
+}
+
+// talkRecord notes a message the master took in its log, as yours by voice.
+func (s *Server) talkRecord(t told) error {
+	if err := s.record(t.master, t.from, "voice", t.text); err != nil {
+		return err
 	}
-	if err := s.st.UpdateTask(master.ID, store.Fields{"last": board.Said(text)}); err != nil {
-		return nil, err
-	}
-	return map[string]string{"task": master.ID, "talk": talk, "cursor": cursor}, nil
+	return s.st.UpdateTask(t.master.ID, store.Fields{"last": board.Said(t.text)})
 }
 
 // talkEvents streams what the master says, as Server-Sent Events: from the cursor given, or after the

@@ -16,7 +16,7 @@ import (
 // agent wrote, a tool call it made, something from the user's side that starts a turn, or a message
 // typed while the agent worked, which it reads at its next step.
 type Piece struct {
-	Kind string // "text", "tool", "user" or "queued"
+	Kind string // "text", "tool", "user", "queued", or "enqueued" when Claude Code queues a message it reads later
 	Text string // the text block as the agent wrote it, or the words of a "user" or "queued" piece
 }
 
@@ -30,6 +30,13 @@ func Pieces(line []byte) []Piece {
 	if e.typed() {
 		if said := userText(e.Attachment.Prompt); strings.TrimSpace(said) != "" {
 			return []Piece{{Kind: "queued", Text: said}}
+		}
+		return nil
+	}
+	// Claude Code notes a message it queues while it works at once, before it reads it.
+	if e.Type == "queue-operation" && e.Operation == "enqueue" {
+		if said := userText(e.Content); strings.TrimSpace(said) != "" {
+			return []Piece{{Kind: "enqueued", Text: said}}
 		}
 		return nil
 	}
