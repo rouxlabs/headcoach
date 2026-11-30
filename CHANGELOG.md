@@ -4,6 +4,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-30
+
+Only you reach your board now. Another account on the computer, another website or a proxy to the port needs a pairing, and a session can no longer act on a task it does not drive: its keys, slash commands and resets go only to the tasks under it. Nothing to do after `hc update`; a browser the board cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`. The board's files are readable by you only, and agents' text can no longer rewrite your terminal.
+
 ### Changed
 
 - the daemon lets in only the programs that run as you, the token or a paired device: `hc`, the hooks and the status line send the token the daemon writes in `~/.local/state/headcoach/token`, readable by you only; before, another account on the computer, or a proxy to the port, reached the board without pairing. Nothing to do after `hc update`: an `hc` or a hook without the token still works. A browser the daemon cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`, and shows in `hc devices` as `browser`
@@ -106,7 +110,8 @@ The first public release of headcoach. `hc` puts every Claude Code session on on
 - `hc update`, or `u` on the board, installs the latest release, checked against its `SHA256SUMS`
 - four themes: `terminal`, `bright`, `nord` and `k9s`
 
-[Unreleased]: https://github.com/rouxlabs/headcoach/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/rouxlabs/headcoach/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/rouxlabs/headcoach/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/rouxlabs/headcoach/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/rouxlabs/headcoach/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/rouxlabs/headcoach/compare/v1.1.0...v1.1.1
