@@ -625,7 +625,7 @@ func (s *Server) talkTo(r *http.Request) (told, error) {
 	if sess == nil {
 		return told{}, fail(409, "The master has no live session: start it with hc start %s", board.Short(master.ID))
 	}
-	if isDialog(master) {
+	if s.showsDialog(master, sess) {
 		return told{}, fail(409, "The master shows a dialog: answer it first")
 	}
 	// What covers its prompt, such as a panel, a menu or a dialog, would take the keys: the words would be lost.
