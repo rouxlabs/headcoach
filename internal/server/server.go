@@ -118,16 +118,26 @@ type Server struct {
 	// clearWait is how long a reset waits for the cleared session to come back before it briefs it.
 	clearWait time.Duration
 
+	// Token is what hc, the hooks and the status line send to reach the board; anything else needs a paired
+	// device, or to run as you on this computer. Empty lets no one in by token.
+	Token string
+	// TokenFile is where hc and the hooks read the token. The daemon writes it again when it goes missing.
+	TokenFile string
+	// PeerIsYou tells whether the client at one end of a connection to this computer runs as you. Tests
+	// replace it.
+	PeerIsYou func(client, server string) bool
+
 	mu            sync.Mutex
 	lastReconcile float64
 	pair          pairing
+	fallback      fallback
 }
 
 // New builds the daemon over an open store.
 func New(cfg *config.Config, st *store.Store, tm Tmux) *Server {
 	return &Server{cfg: cfg, st: st, board: board.New(st, cfg), tmux: tm, Herdr: &herdr.Client{}, Ask: ask.Run,
 		Log: transcript.Log, AttachProcess: attachProcess, attachCheck: attachCheck, Inspect: review.InspectCached,
-		PRState: review.StateOf, clearWait: 15 * time.Second}
+		PRState: review.StateOf, clearWait: 15 * time.Second, PeerIsYou: peerIsYou}
 }
 
 // httpError is an error with the status the client should get.
@@ -169,6 +179,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		// No other site frames the board to lure a click, nor loads an image an agent named.
+		w.Header().Set("Content-Security-Policy", pagePolicy)
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		_, _ = w.Write(indexPage)
 	})
 	locked("POST /api/hook", s.hook)
@@ -228,12 +243,7 @@ func (s *Server) Handler() http.Handler {
 	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		status, message := 0, ""
-		if remote(r) {
-			status, message = s.refuseRemote(w, r)
-		} else {
-			status, message = s.refuse(r)
-		}
+		status, message, r := s.refuse(w, r)
 		if status != 0 {
 			writeError(w, status, message)
 			return
@@ -274,30 +284,6 @@ func respond(w http.ResponseWriter, value any, err error) {
 	default:
 		writeJSON(w, http.StatusOK, value)
 	}
-}
-
-// refuse rejects what a web page on another origin could send: the API can type into terminals.
-// It returns a zero status when the request may go on.
-func (s *Server) refuse(r *http.Request) (int, string) {
-	host := r.Host
-	if i := strings.LastIndex(host, ":"); i >= 0 {
-		host = host[:i]
-	}
-	switch host {
-	case "127.0.0.1", "localhost", "[::1]", s.cfg.Host:
-	default:
-		return http.StatusForbidden, "Unknown host"
-	}
-	if origin := r.Header.Get("Origin"); origin != "" {
-		if _, rest, found := strings.Cut(origin, "://"); !found || rest != r.Host {
-			return http.StatusForbidden, "Requests from other origins are refused"
-		}
-	}
-	// A page on another origin cannot send JSON without asking first, and nothing here answers that question.
-	if r.ContentLength != 0 && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-		return http.StatusUnsupportedMediaType, "Send application/json"
-	}
-	return 0, ""
 }
 
 // body decodes a request body that must be a JSON object.
@@ -888,7 +874,9 @@ func (s *Server) openWindowBy(task *store.Task, prompt, by string) (string, erro
 	}
 	window := tmux.Window{
 		Cwd: cwd, Command: command, Name: board.WindowName(task),
-		Env: []string{"HC_TASK=" + task.ID, "HC_URL=" + s.cfg.URL(), "HC_HANDOFF=" + s.cfg.HandoffPath(task.ID)},
+		// HC_STATE_DIR points hc and the hooks in the session at this daemon's token.
+		Env: []string{"HC_TASK=" + task.ID, "HC_URL=" + s.cfg.URL(), "HC_STATE_DIR=" + config.StateDir(),
+			"HC_HANDOFF=" + s.cfg.HandoffPath(task.ID)},
 	}
 	var pane string
 	if s.cfg.PrivateTmux {
@@ -1136,6 +1124,9 @@ func (s *Server) createTask(r *http.Request) (any, error) {
 	}
 	title, prompt := strings.TrimSpace(str(data, "title")), strings.TrimSpace(str(data, "prompt"))
 	label := from.label(&store.Task{Parent: parent})
+	if err := s.commandFrom(from, &store.Task{Parent: parent}, label, prompt, false); err != nil {
+		return nil, err
+	}
 	if label != "" && prompt != "" {
 		if title == "" {
 			title = board.Clip(board.FirstLine(prompt), 90)
@@ -1291,6 +1282,16 @@ func (s *Server) patchTask(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The parent of a task presses keys in it: a session moves only itself, or a task it drives already.
+	if relink && from.kind != board.FromYou && task.ID != from.task {
+		drives, err := s.drives(from.task, task)
+		if err != nil {
+			return nil, err
+		}
+		if !drives {
+			return nil, fail(403, "A session moves only itself or a task it drives: ask your user to run hc link")
+		}
+	}
 	if relink {
 		if err := s.st.UpdateTask(task.ID, store.Fields{"parent": parent}); err != nil {
 			return nil, err
@@ -1443,6 +1444,9 @@ func (s *Server) reply(r *http.Request) (any, error) {
 		return nil, err
 	}
 	label := from.label(task)
+	if err := s.commandFrom(from, task, label, text, true); err != nil {
+		return nil, err
+	}
 	sess, err := s.reachable(task.ID)
 	if err != nil {
 		return nil, err
@@ -1513,7 +1517,7 @@ func (s *Server) askTask(r *http.Request) (any, error) {
 	}
 	// The helper run needs a directory that exists and is not a project: the state directory will do.
 	cwd := filepath.Dir(s.cfg.DB)
-	if err := os.MkdirAll(cwd, 0o755); err != nil {
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		return nil, err
 	}
 	answer, err := s.Ask(s.cfg.Launcher(task.Profile), s.cfg.AskModel, ask.BuildPrompt(task, turns, question), cwd)
@@ -1577,6 +1581,21 @@ func (s *Server) keys(r *http.Request) (any, error) {
 	if !ok {
 		return nil, fail(400, "Send a list of key names")
 	}
+	// Keys carry no label, and answer a permission prompt as you would: a session presses them only in
+	// the tasks it drives, at any depth.
+	from, err := s.caller(r)
+	if err != nil {
+		return nil, err
+	}
+	if from.kind != board.FromYou {
+		drives, err := s.drives(from.task, task)
+		if err != nil {
+			return nil, err
+		}
+		if !drives {
+			return nil, fail(403, "A session presses keys only in the tasks it drives: send words with hc reply instead")
+		}
+	}
 	sess, err := s.reachable(task.ID)
 	if err != nil {
 		return nil, err
@@ -1592,11 +1611,7 @@ func (s *Server) keys(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, fail(400, "%v", err)
 	}
-	// Keys carry no label: the record is the only trace of who pressed them.
-	from, err := s.caller(r)
-	if err != nil {
-		return nil, err
-	}
+	// The record is the only trace of who pressed them.
 	if err := s.record(task, from, "keys", strings.Join(pressed, " ")); err != nil {
 		return nil, err
 	}

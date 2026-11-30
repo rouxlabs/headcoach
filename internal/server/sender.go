@@ -17,7 +17,7 @@ type sender struct {
 
 // caller tells who sent a request, from what the client says about where it runs. A command an
 // agent runs carries its session, so its words never pass for yours; the boards send nothing.
-// Anything on the machine can reach the daemon: this keeps honest agents apart, not hostile ones.
+// Anything that runs as you can reach the daemon: this keeps honest agents apart, not hostile ones.
 func (s *Server) caller(r *http.Request) (sender, error) {
 	sid, hint := r.Header.Get("X-HC-Session"), r.Header.Get("X-HC-Task")
 	if sid != "" {
@@ -70,6 +70,33 @@ func (from sender) label(to *store.Task) string {
 	return board.Label(from.kind, from.task, to != nil && to.Parent != "" && to.Parent == from.task)
 }
 
+// unlabeled refuses a message from another agent that would go out without its label: a bare slash
+// command would start in the session as if you typed it.
+func unlabeled(label, text string) error {
+	if command := board.Unlabeled(label, text); command != "" {
+		return fail(403, "Only you can send %s alone: from a session, put words after it, which then carry the label", command)
+	}
+	return nil
+}
+
+// commandFrom refuses a slash command a session sends to a task it does not drive: it runs as if you
+// typed it, and a command that ignores its arguments ignores the label there too. The parents of a task
+// send it any; others send /compact, and to a session that is not running yet, a command with words.
+func (s *Server) commandFrom(from sender, task *store.Task, label, text string, running bool) error {
+	command := board.Command(text)
+	if from.kind == board.FromYou || command == "" || board.AgentCommand(command) {
+		return nil
+	}
+	drives, err := s.drives(from.task, task)
+	if err != nil || drives {
+		return err
+	}
+	if running {
+		return fail(403, "A session sends %s only to the tasks it drives: send words with hc reply instead", command)
+	}
+	return unlabeled(label, text)
+}
+
 // self is the task of the session a request comes from, for an id given as "self".
 func (s *Server) self(r *http.Request) (*store.Task, error) {
 	from, err := s.caller(r)
@@ -116,6 +143,24 @@ func (s *Server) parentFor(r *http.Request, name, child string) (string, error) 
 		}
 	}
 	return parent.ID, nil
+}
+
+// drives tells whether the task parent drives task: it is its parent, its parent's parent, and so on.
+func (s *Server) drives(parent string, task *store.Task) (bool, error) {
+	if parent == "" {
+		return false, nil
+	}
+	at := task
+	for depth := 0; at != nil && at.Parent != "" && depth < maxDepth; depth++ {
+		if at.Parent == parent {
+			return true, nil
+		}
+		var err error
+		if at, err = s.st.Task(at.Parent); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 // record keeps a message the board typed into a task's session, with who sent it.

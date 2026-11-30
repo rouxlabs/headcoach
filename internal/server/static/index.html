@@ -503,7 +503,7 @@ function showPair() {
   el.innerHTML = `<form autocomplete="off">
     <img src="/icon.svg" alt="">
     <h1>Pair this device</h1>
-    <p>On the computer running headcoach, run <code>hc pair &lt;name&gt;</code>, then type the code it prints.</p>
+    <p>On the computer running headcoach, run <code>hc open</code> to open this board logged in, or <code>hc pair &lt;name&gt;</code> for another device, then type here the code it prints.</p>
     <input name="code" inputmode="text" maxlength="9" placeholder="XXXX-XXXX" autocapitalize="characters" required>
     <button>Pair</button>
     <p class="err" role="alert"></p>
@@ -918,7 +918,17 @@ document.addEventListener("drop", e => {
   else renderBoard();
 });
 
+// hc open hands this browser a code in the address, used at once: it pairs the browser, unless the
+// daemon already lets it in.
+async function login() {
+  const m = location.hash.match(/^#login=([A-Za-z0-9-]+)$/);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  try { await api("POST", "/api/pair", { code: m[1] }); } catch (err) { toast(err.message); }
+}
+
 async function boot() {
+  await login();
   applyPalette();
   renderBoard();
   try {

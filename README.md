@@ -110,7 +110,7 @@ Then:
 - `hc new -s "<prompt>"` starts a session in the current directory
 - `hc attach <id>` enters a session
 - `hc switch` lists the tasks you entered, the latest first, and enters the one you pick
-- `hc ask <id> ["<question>"]` answers a question about a session, or summarises it
+- `hc ask <id> ["<question>"]` answers a question about a session, or summarises it, from a run of Claude Code with no tools and no MCP server
 - `hc reply <id> "<text>"` sends a message to a session; from another session, it says who sent it, see [Coordinators](#coordinators)
 - on a question, `hc reply` types the answer in its "Type something" option and submits it; a dialog without one refuses it
 - a dialog of several questions takes one reply per question, then its own submit step: `hc keys <id> Enter`
@@ -128,7 +128,7 @@ Then:
 - `hc adopt <id>` moves a session from your tmux into the board's
 - `hc limits` shows each limit and when it resets
 - `hc review` lists the tasks in Review, see [Review queue](#review-queue)
-- `hc open` opens the web board on `http://127.0.0.1:7337`
+- `hc open` opens the web board on `http://127.0.0.1:7337`; in WSL, or when no browser opens, it logs in the browser the daemon cannot tell runs as you, which is then paired as `browser` in `hc devices`
 - `hc pair <name>` lets a phone reach the board, see [From your phone](#from-your-phone)
 - `hc restart` restarts the daemon
 - `hc update` installs the latest release, checked against its `SHA256SUMS`, then restarts the daemon; `-y` skips the question; `u` or `:update` does the same from the board
@@ -221,6 +221,7 @@ Then:
 - REVIEWER is the verdict of the task's last reviewer sub-agent: one that loaded `/reviewer`, or of a type such as `code-reviewer`
 - DELIVERY is how the change ships, from what the task did, whatever the rule it followed
 - a pull or merge request the task opened, or mentions on a branch, shows as `PR #12`, with its state when `gh` or `glab` is installed
+- it must belong to the project of the task's git remote, or, without a remote, live on github.com or gitlab.com
 - commits on the default branch show what is left to push, or `pushed`
 - changes not committed yet show `uncommitted`; files git does not track do not count
 - commits on another branch with no pull request show `no PR yet`
@@ -237,6 +238,7 @@ Then:
 - a task can drive other tasks: it briefs them with `hc new`, relays decisions with `hc reply`, and reads them with `hc show`
 - `hc new --parent <task> "<prompt>"` puts the new task under the one that drives it; `--parent self` is the task of the session hc runs in
 - `hc link <task> <parent>` puts a task already there under another one, `hc unlink <task>` takes it out
+- from inside a session, `hc link` and `hc unlink` move only the session's own task or one it drives: the parent presses keys in the tasks under it
 - a task has one parent at most, and a parent can be any task; a loop is refused
 - deleting a task deletes the tasks under it at any depth, by `x`, `X`, `hc rm` or the web board; `x` and the web board say first how many go with it
 - the board, `hc ls` and the web list draw the tree in the TASK column: a parent says how many tasks it drives, `▾ 2`, and each one hangs under it, after the parent's sub-agents, on a `├─` or `└─` branch
@@ -259,31 +261,42 @@ Then:
 - its sections, each optional: `## Status`, `## Running`, `## Waiting` with one `- on <who>: <what>` line each, `## Next`, and a `## Queue` of `- [ ]` and `- [x]` items
 - `<who>` is `you`, a task id, or anything else such as `ci`; HTML comments are guidance and never count
 - `hc show`, the detail and the web board sum it up: its status, what waits on whom, what is next, and the queue
-- `hc reset <task>` clears a task's context between two turns, then points the fresh one at its handoff, on the same task; it refuses while the task works, and without a handoff that says something
+- `hc reset <task>` clears a task's context between two turns, then points the fresh one at its handoff, on the same task; it refuses while the task works, and without a handoff that says something; from inside a session, it clears only the session's own task or one it drives
 - `hc team [<task>]` is a coordinator's view: the tasks under it at any depth, their state, their queue, and where each stands, the calling task by default
 - it lists first what waits on you among them: a question, a change in `Review`, or a `- on you:` line of a handoff, the coordinator's own included
 - `w` on the board opens the same view for the task under the cursor, or for its parent when it drives none; the web board shows it in the detail of a task that drives others
 - `hc reply` from inside a session puts its sender before the message: `[from task 1a2b3c4d] stop`, so the other session never takes it for your words
 - `hc new` from inside a session does the same to the task's first prompt
-- a slash command keeps its place and the label goes before its arguments; a bare one such as `/compact` has none
+- a schedule from inside a session does the same to each of its runs, and so does one whose prompt, directory, profile, model or effort another session changed; once you write its prompt yourself, its runs are yours again
+- a slash command keeps its place and the label goes before its arguments
+- a slash command runs as if you typed it, label or not: from inside a session, `hc reply` sends one only to the tasks that session drives, at any depth, and `/compact` to any
+- `hc new` from inside a session takes a bare slash command only for a task it drives, and a command followed by words for any; a schedule it writes takes only the latter
 - your own messages, sent from a board or from a shell outside any session, carry no label
 - hc tells an agent from you by what Claude Code and the board put in a session's environment: `CLAUDE_CODE_SESSION_ID`, `CLAUDECODE` and `HC_TASK`
 - the last line on the board, `hc show`, the detail and the web board name the sender of each labeled message: `coord`, `task`, `other` or `hc`
-- `hc keys` cannot carry a label: the board records who pressed them
-- the label keeps honest agents apart, not hostile ones: anything on the machine can reach the daemon
+- `hc keys` cannot carry a label: the board records who pressed them, and from inside a session it works only on the tasks that session drives, at any depth
+- the label keeps honest agents apart, not hostile ones: anything that runs as you can read the token and reach the daemon
 
 ## From your phone
 
 - the daemon listens on `127.0.0.1` only: nothing outside the computer reaches it
+- even on the computer, a request needs the daemon's token, a paired device, or to come from a program that runs as you
+- the token lives in `~/.local/state/headcoach/token`, readable by you only, a new one each time the daemon starts, written again when it goes missing; `hc`, the hooks and the status line script send it
+- the board's state, `~/.local/state/headcoach`, is readable by you only: its database, its log, the handoffs and the token
+- another account on the computer, or a proxy that passes on the requests of other devices, as `tailscale serve` does, gets nothing without a pairing
+- a tunnel or port forward you open yourself lets in, as you, whoever reaches its other end
+- the daemon tells who runs a client on Linux and macOS; a browser it cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`
+- the token works from this computer only: through a proxy, a request needs a paired device, token or not, and `hc` sends it to a daemon on this computer only
 - [Tailscale Serve](https://tailscale.com/kb/1312/serve) puts it on HTTPS inside your tailnet: `tailscale serve --bg 7337`
 - when the computer already serves HTTPS on 443, give Serve another port instead: `tailscale serve --bg --https=7443 7337`, and the board's address ends in `:7443`
 - Serve routes add up: `tailscale serve --https=443 off` removes one already on 443
-- a request from another machine needs a paired device, whatever Host it claims, and only a tailnet name (`*.ts.net`) is let in
+- a request from another machine needs a paired device, whatever Host it claims, and only a tailnet name (`*.ts.net`) or a loopback name is let in
 - `hc pair phone` prints a code; open the board's tailnet address on the phone and type it within 10 minutes
 - a code works once, and five wrong codes cancel it
 - the phone keeps a token in a cookie; the daemon keeps only its hash
 - on a phone the board is one list grouped by state, `Needs me` first, and a task opens full screen with the reply box and the keys for its question above the keyboard
 - `hc devices` lists the paired devices, `hc devices rm phone` unpairs one
+- a device that does not reach the board for 90 days is unpaired on its own, and needs a new code
 - hooks and pairing stay on the computer: a paired device cannot pair another
 - a paired app can enter a session in the board's tmux, or in Herdr, the way `a` does on the terminal board: `GET /api/tasks/<id>/attach` runs `tmux attach`, or `herdr agent attach`, on the computer and streams it over a WebSocket
 - leaving from the phone, or losing the connection, detaches: the session keeps running

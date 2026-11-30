@@ -107,6 +107,10 @@ func (c *Client) Agents(socket string) map[string]Agent {
 
 // Prompt types a message into the agent of a pane and submits it. Herdr refuses an agent that shows a dialog.
 func (c *Client) Prompt(pane, text, socket string) error {
+	// As in tmux: an escape sequence in the text could reach the terminal as keys.
+	if text = tmux.Plain(text); strings.TrimSpace(text) == "" {
+		return errors.New("nothing to type: the message holds only control characters")
+	}
 	_, err := run(socket, "agent", "prompt", pane, text)
 	return err
 }

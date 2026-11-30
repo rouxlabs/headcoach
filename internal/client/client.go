@@ -10,11 +10,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/rouxlabs/headcoach/internal/api"
+	"github.com/rouxlabs/headcoach/internal/config"
 	"github.com/rouxlabs/headcoach/internal/limits"
+	"github.com/rouxlabs/headcoach/internal/tmux"
 )
 
 // Client is a daemon address.
@@ -32,6 +35,14 @@ type NoAnswer struct {
 func (e NoAnswer) Error() string {
 	return fmt.Sprintf("The daemon at %s did not answer within %s", e.URL, e.After)
 }
+
+// Refused is the error of a request the daemon answered with an error: unlike NoAnswer, a daemon runs.
+type Refused struct {
+	Status  int
+	Message string // the sentence the daemon gave
+}
+
+func (e Refused) Error() string { return e.Message }
 
 // Caller is what tells the daemon who runs this command: the Claude Code session and the task an
 // agent runs it from. A command you type outside a session sends none, and counts as yours.
@@ -72,6 +83,11 @@ func (c *Client) CallFor(timeout time.Duration, method, path string, in, out any
 	for name, value := range Caller() {
 		req.Header.Set(name, value)
 	}
+	// Read on each request: a daemon started after this client writes the file then. It goes to this
+	// computer's daemon only: another one, through its tailscale serve, must not learn it.
+	if token := config.ReadToken(); token != "" && loopback(req.URL.Hostname()) {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := (&http.Client{Timeout: timeout}).Do(req)
 	if err != nil {
 		if ne := net.Error(nil); errors.As(err, &ne) && ne.Timeout() {
@@ -89,14 +105,27 @@ func (c *Client) CallFor(timeout time.Duration, method, path string, in, out any
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(raw, &refused) == nil && refused.Error != "" {
-			return fmt.Errorf("%s", refused.Error)
+			return Refused{resp.StatusCode, tmux.Plain(refused.Error)}
 		}
-		return fmt.Errorf("The daemon answered %d", resp.StatusCode)
+		return Refused{resp.StatusCode, fmt.Sprintf("The daemon answered %d", resp.StatusCode)}
 	}
 	if out == nil || len(raw) == 0 {
 		return nil
 	}
-	return json.Unmarshal(raw, out)
+	if err := json.Unmarshal(raw, out); err != nil {
+		return err
+	}
+	plain(reflect.ValueOf(out))
+	return nil
+}
+
+// loopback tells whether a host name is this computer's.
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // Call is CallFor with the usual timeout.

@@ -79,7 +79,19 @@ func (s *Server) fire(sc store.Schedule, now time.Time) error {
 	if schedule.IsCron(sc.At) {
 		title += now.Format(" 15:04")
 	}
-	task, err := s.addTask(title, sc.Prompt, sc.Cwd, sc.Profile, sc.Model, sc.Effort, "schedule", sc.ID, "schedule", true, sc.Timer)
+	// A prompt another agent wrote, or pointed elsewhere, carries its label at each run.
+	from := sender{kind: sc.Sender, task: sc.SenderTask}
+	if from.kind == "" {
+		from.kind = board.FromYou
+	}
+	label := from.label(nil)
+	prompt := board.Labeled(label, sc.Prompt)
+	task, err := s.addTask(title, prompt, sc.Cwd, sc.Profile, sc.Model, sc.Effort, "schedule", sc.ID, "schedule", true, sc.Timer)
+	if task != nil && label != "" {
+		if err := s.record(task, from, "message", prompt); err != nil {
+			log.Printf("schedule %s: %v", sc.Title, err)
+		}
+	}
 	fields := store.Fields{"last_run": float64(now.Unix()), "last_error": ""}
 	if err != nil {
 		log.Printf("schedule %s: %v", sc.Title, err)
@@ -247,6 +259,13 @@ func (s *Server) createSchedule(r *http.Request) (any, error) {
 	if err := s.scheduleFields(data, set); err != nil {
 		return nil, err
 	}
+	from, err := s.caller(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := unlabeled(from.label(nil), set["prompt"].(string)); err != nil {
+		return nil, err
+	}
 	title, _ := set["title"].(string)
 	if title == "" {
 		title = board.Clip(board.FirstLine(set["prompt"].(string)), 60)
@@ -258,7 +277,7 @@ func (s *Server) createSchedule(r *http.Request) (any, error) {
 	sc, err := s.st.CreateSchedule(store.Schedule{
 		ID: board.NewID(), Title: title, Prompt: set["prompt"].(string), Cwd: cwd, Profile: set["profile"].(string),
 		At: set["at"].(string), Days: set["days"].(string), CatchUp: set["catch_up"].(bool), Enabled: set["enabled"].(bool),
-		Timer: timer, Model: model, Effort: effort,
+		Timer: timer, Model: model, Effort: effort, Sender: from.kind, SenderTask: from.task,
 	})
 	if err != nil {
 		return nil, err
@@ -281,6 +300,28 @@ func (s *Server) patchSchedule(r *http.Request) (any, error) {
 	}
 	if title, ok := set["title"]; ok && title == "" {
 		return nil, fail(400, "The title cannot be empty")
+	}
+	// The runs carry the label of whoever wrote the prompt last, or of another agent that changed where
+	// or how it runs: your words, sent where an agent chose, are its message.
+	from, err := s.caller(r)
+	if err != nil {
+		return nil, err
+	}
+	prompt, newPrompt := set["prompt"].(string)
+	if !newPrompt {
+		prompt = sc.Prompt
+	}
+	elsewhere := false
+	for _, field := range []string{"cwd", "profile", "model", "effort"} {
+		_, changed := set[field]
+		elsewhere = elsewhere || changed
+	}
+	if newPrompt || elsewhere && from.kind != board.FromYou {
+		// A bare slash command of yours would run, unlabeled, where the agent chose.
+		if err := unlabeled(from.label(nil), prompt); err != nil {
+			return nil, err
+		}
+		set["sender"], set["sender_task"] = from.kind, from.task
 	}
 	if err := s.st.UpdateSchedule(sc.ID, set); err != nil {
 		return nil, err

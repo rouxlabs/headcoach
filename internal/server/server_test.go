@@ -2,9 +2,11 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -171,6 +173,9 @@ type fixture struct {
 }
 
 // newFixture builds a daemon that opens windows in your own tmux, the way most of the suite expects.
+// testToken is the token of the test daemons, which hc would read from its file.
+const testToken = "test-token"
+
 func newFixture(t *testing.T) *fixture { return build(t, false) }
 
 // newPrivate builds a daemon that starts sessions in a tmux server of its own.
@@ -193,6 +198,8 @@ func build(t *testing.T, private bool) *fixture {
 	cfg.PrivateTmux = private
 	f := &fixture{t: t, tmp: tmp, cfg: cfg, st: st, tmux: newFakeTmux()}
 	f.srv = New(cfg, st, f.tmux)
+	f.srv.Token = testToken
+	f.srv.PeerIsYou = func(client, server string) bool { return false } // a client runs as another user unless a test says so
 	// The real herdr would talk to the Herdr server the tests run in, if any.
 	f.herdr = &fakeHerdr{agents: map[string]map[string]herdr.Agent{}}
 	f.srv.Herdr = f.herdr
@@ -238,16 +245,21 @@ func (f *fixture) do(method, path string, body any, headers ...string) response 
 		reader, contentType = bytes.NewReader(raw), "application/json"
 	}
 	req := httptest.NewRequest(method, "http://127.0.0.1:7337"+path, reader)
-	req.RemoteAddr = "127.0.0.1:50000" // the daemon listens on loopback: local unless a test says otherwise
+	// The daemon listens on loopback: the client is on this computer unless a test says otherwise.
+	req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 7337}))
+	req.RemoteAddr = "127.0.0.1:50000"
+	req.Header.Set("Authorization", "Bearer "+testToken) // hc sends the token unless a test says otherwise
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
 	for i := 0; i < len(headers); i += 2 {
-		switch headers[i] {
-		case "Host":
+		switch {
+		case headers[i] == "Host":
 			req.Host = headers[i+1]
-		case "RemoteAddr":
+		case headers[i] == "RemoteAddr":
 			req.RemoteAddr = headers[i+1]
+		case headers[i+1] == "":
+			req.Header.Del(headers[i])
 		default:
 			req.Header.Set(headers[i], headers[i+1])
 		}

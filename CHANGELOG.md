@@ -4,6 +4,20 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Changed
+
+- the daemon lets in only the programs that run as you, the token or a paired device: `hc`, the hooks and the status line send the token the daemon writes in `~/.local/state/headcoach/token`, readable by you only; before, another account on the computer, or a proxy to the port, reached the board without pairing. Nothing to do after `hc update`: an `hc` or a hook without the token still works. A browser the daemon cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`, and shows in `hc devices` as `browser`
+- from a session, `hc reply` sends a slash command, such as `/clear` or `/deploy now`, only to the tasks that session drives: it would run as if you typed it, label or not; `/compact` still goes to any session, and `hc new` and a schedule take a command followed by words, which carry the label
+- a schedule that another session adds or changes starts each run with that session's label, as `hc new` does, so the run never takes the prompt for your words
+- `hc keys` from inside a session works only on the tasks that session drives, at any depth: keys carry no label and could answer another session's permission prompt; `hc reply` still goes between any two tasks, and your own keys go anywhere. From a session, `hc reset`, `hc link` and `hc unlink` act only on its own task or one it drives
+- `hc ask` runs Claude Code with no tools and no MCP server: a transcript may hold text written to steer an agent; a Claude Code too old for that says to run `claude update`
+- `hc ls`, `hc show`, the terminal board and the other commands drop the control characters of titles and of what agents wrote, which could rewrite your terminal or set its clipboard; newlines and tabs stay
+- `hc reply`, and the updates a coordinator gets from its tasks, type no control character into a session: one could end the paste early and send the rest as keys
+- the board's state, `~/.local/state/headcoach`, its database, log and handoffs are readable by you only; the daemon closes them when it starts, they were open to the other accounts of the computer
+- no other website can show the web board inside its own page to lure a click, and the board loads no image from another site, such as one an agent's markdown names
+- a paired device that does not reach the board for 90 days is unpaired on its own: a phone you use keeps working, the token of one left in a drawer stops
+- the review queue asks `gh` or `glab` only about a pull request of the task's own remote, or, without a remote, one on github.com or gitlab.com: a link in a transcript could send them to any host
+
 ## [1.3.0] - 2026-11-28
 
 Go back to a session you were in with one key: inside a session, `Ctrl-^` jumps to the last one and `Ctrl-\` lists the last ten, and `tab` lists them on the board. A `/clear` now starts a fresh task, deleting a task takes the tasks it drives along, and the web board shows where each session runs and takes the terminal board's themes.

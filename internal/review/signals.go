@@ -75,7 +75,8 @@ func (s Signals) OpenedPR(url string) bool {
 }
 
 // PR is the pull or merge request of the project at remote the task is about: the last one it opened,
-// or else the last one it mentions. Any project's counts when remote is empty.
+// or else the last one it mentions. When remote is empty, any project on GitHub or GitLab counts: the
+// board asks the forge about it, and a URL in a transcript must not send it to a host of anyone's choice.
 func (s Signals) PR(remote string) string {
 	if url := last(s.Opened, remote); url != "" {
 		return url
@@ -83,10 +84,18 @@ func (s Signals) PR(remote string) string {
 	return last(s.PRs, remote)
 }
 
+// publicForges are the hosts of a pull request the board asks about for a task without a remote.
+var publicForges = []string{"https://github.com/", "https://gitlab.com/"}
+
 func last(list []string, remote string) string {
 	for i := len(list) - 1; i >= 0; i-- {
-		if remote == "" || strings.HasPrefix(list[i], strings.TrimRight(remote, "/")+"/") {
+		if remote != "" && strings.HasPrefix(list[i], strings.TrimRight(remote, "/")+"/") {
 			return list[i]
+		}
+		for _, forge := range publicForges {
+			if remote == "" && strings.HasPrefix(list[i], forge) {
+				return list[i]
+			}
 		}
 	}
 	return ""

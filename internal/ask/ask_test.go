@@ -44,9 +44,9 @@ func TestPromptHoldsTheRecentTurnsAndADefaultQuestion(t *testing.T) {
 
 func TestCommandKeepsTheLauncherAndNamesTheModel(t *testing.T) {
 	for _, c := range []struct{ launcher, model, want string }{
-		{"claude-team", "haiku", "claude-team -p --no-session-persistence --model haiku"},
-		{"CLAUDE_CONFIG_DIR=~/.c claude", "", "CLAUDE_CONFIG_DIR=~/.c claude -p --no-session-persistence"},
-		{"claude", "a b;c", "claude -p --no-session-persistence --model 'a b;c'"},
+		{"claude-team", "haiku", "claude-team -p --no-session-persistence --tools '' --strict-mcp-config --model haiku"},
+		{"CLAUDE_CONFIG_DIR=~/.c claude", "", "CLAUDE_CONFIG_DIR=~/.c claude -p --no-session-persistence --tools '' --strict-mcp-config"},
+		{"claude", "a b;c", "claude -p --no-session-persistence --tools '' --strict-mcp-config --model 'a b;c'"},
 	} {
 		if got := Command(c.launcher, c.model); got != c.want {
 			t.Errorf("Command = %q, want %q", got, c.want)
@@ -68,11 +68,18 @@ func TestRun(t *testing.T) {
 	t.Setenv("HC_TASK", "outer")
 	tmp := t.TempDir()
 	// The helper run is marked so the hook ignores it, and does not inherit the task of the caller.
-	claude := fakeClaude(t, `echo " $* | $(cat) | ${HC_IGNORE} | ${HC_TASK:-unset} | $(pwd) "`)
+	claude := fakeClaude(t, `printf ' %s' "$@"; echo " | $(cat) | ${HC_IGNORE} | ${HC_TASK:-unset} | $(pwd) "`)
 	got, err := Run(claude, "haiku", "the prompt", tmp)
 	real, _ := filepath.EvalSymlinks(tmp)
-	if want := "-p --no-session-persistence --model haiku | the prompt | 1 | unset | " + real; err != nil || got != want {
+	// No tool and no MCP server: the empty argument of --tools reaches Claude Code as one.
+	if want := "-p --no-session-persistence --tools  --strict-mcp-config --model haiku | the prompt | 1 | unset | " + real; err != nil || got != want {
 		t.Errorf("Run = %q, %v\nwant  %q", got, err, want)
+	}
+
+	// An older Claude Code, without --tools: the way out is an update.
+	_, err = Run(fakeClaude(t, `echo "error: unknown option '--tools'" >&2; exit 1`), "", "p", tmp)
+	if err == nil || !strings.Contains(err.Error(), "claude update") {
+		t.Errorf("an older Claude Code gave %v", err)
 	}
 
 	_, err = Run(fakeClaude(t, "echo boom >&2; echo 'bad model' >&2; exit 1"), "", "p", tmp)
