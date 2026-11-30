@@ -28,6 +28,7 @@ The same board in the browser:
 - each task shows its context window, its tokens and its cost at API prices
 - sub-agents and background commands show up under their task
 - a task can drive other tasks: they show up under it, see [Coordinators](#coordinators)
+- you talk by voice to one task, the master, from a phone or a desktop push-to-talk, and it answers in a few spoken sentences, see [Talk by voice](#talk-by-voice)
 - a session or a sub-agent that loads a persona skill, such as `/reviewer`, shows it in the PERSONA column
 - the top of the board shows how much of your 5 hour and 7 day limits is used, see [Limits and cost](#limits-and-cost)
 - you enter a session with one key, leave it with another, and it keeps running
@@ -124,6 +125,8 @@ Then:
 - `hc team [<id>]` shows the tasks a task drives, where each stands, and what waits on you among them
 - `hc rm <id>` deletes a task from the board, with the tasks under it; the Claude sessions stay
 - `hc pin <id>` pins a task to the top of the board, under those pinned before it, `hc unpin <id>` takes the pin off; `hc ls` marks its title with ▲, the web board tags it `pinned`, and its panel has a Pin to top button
+- `hc master <id>` makes a task the master, the one you talk to by voice, `hc master` prints it, `hc master off` takes the mark off; the board and `hc ls` mark its title with ◆, see [Talk by voice](#talk-by-voice)
+- `hc talk "<text>"` says something to the master and prints what it says back until its turn ends; `--no-wait` only sends, `--follow` prints all it says until you stop it
 - `hc move <id> <state>` moves a session, the state as the board shows it, `Running` or `Needs me`, and `Parked` closes it
 - `hc adopt <id>` moves a session from your tmux into the board's
 - `hc limits` shows each limit and when it resets
@@ -266,11 +269,41 @@ Then:
 - `hc reply` from inside a session puts its sender before the message: `[from task 1a2b3c4d] stop`, so the other session never takes it for your words
 - `hc new` from inside a session does the same to the task's first prompt
 - a slash command keeps its place and the label goes before its arguments; a bare one such as `/compact` has none
-- your own messages, sent from a board or from a shell outside any session, carry no label
+- your own messages, sent from a board or from a shell outside any session, carry no label; what you say by voice carries `[voice]`, see [Talk by voice](#talk-by-voice)
 - hc tells an agent from you by what Claude Code and the board put in a session's environment: `CLAUDE_CODE_SESSION_ID`, `CLAUDECODE` and `HC_TASK`
 - the last line on the board, `hc show`, the detail and the web board name the sender of each labeled message: `coord`, `task`, `other` or `hc`
 - `hc keys` cannot carry a label: the board records who pressed them
 - the label keeps honest agents apart, not hostile ones: anything on the machine can reach the daemon
+
+## Talk by voice
+
+- one task at a time is the master: the one you talk to by voice, from a phone or a desktop push-to-talk
+- it drives the other tasks as a [coordinator](#coordinators) does; brief it in its prompt or profile to answer in a few spoken sentences, also when a task it drives has news, and to put the long version in a `<details>` block
+- `hc master <task>` makes a task the master, `hc master` prints it, `hc master off` takes the mark off; `hc master self` from inside a session
+- the mark follows the session: a `/clear` moves it to the new task, and `hc reset` keeps the task, so a client never needs a task id
+- the board and `hc ls` mark its title with ◆, after the ▲ of a pin, and the web board tags it `master`
+- `hc talk "<text>"` types `[voice] <text>` into the master's session and prints what it writes back once it reads your words, one block per line, until its turn ends
+- it types while the master works too: Claude Code reads it at its next step, and what the master writes before that is not your answer
+- it refuses when the master has no live session, or something covers its prompt: a panel such as `/status`, a menu, a dialog, or words waiting there; and stops when a dialog comes up before the turn ends
+- it says `Not delivered` when the master did not take your words within 5 seconds, and exits 1
+- only you talk by voice: `hc talk` from inside a session is refused, an agent sends the master a message with `hc reply`
+- `--timeout` gives up waiting for the end of the turn, after 10 minutes by default; `--no-wait` only sends
+- `hc talk --follow` prints everything the master says until you stop it, its news included, and `--json` one line per event: `{"event": "say", "id": "<cursor>", "data": {...}}`, `hc talk --json "<text>"` the same until the turn ends
+- `[voice]` marks your own words: the log of the boards and `hc show` show them as yours, marked `voice`, never as another agent's
+- what comes back is plain text to read aloud: no `<details>` block, code block, markdown, link or id
+- so the master can put the long version for the screens in a `<details>` block: the boards still show it
+- a client talks to the daemon over the API, on the computer or from a [paired device](#from-your-phone), like every other route
+- `GET /api/master` answers `{"task": <task>}`, 404 without a master; `PUT /api/master` with `{"task": "<id>"}` sets it, `DELETE /api/master` takes it off
+- `POST /api/talk` with `{"text": "..."}` types it and answers 202 once the master took it, within a second most of the time, with `{"task": "<id>", "talk": "<talk id>", "cursor": "<cursor>"}`; 404 without a master, 409 with a reason when it cannot type, 403 from a session, 504 when it did not take it within 5 seconds
+- `GET /api/talk/events?cursor=<cursor>` streams Server-Sent Events after that cursor, from now on without one
+- each event has an `id:`, a cursor: `Last-Event-ID` resumes after a drop with nothing missed or repeated
+- event `say`, `{"text": "...", "turn_end": false, "at": <unix seconds>}`, for each text block the master writes, whatever started its turn: your voice, a typed reply, a task's news
+- `turn_end` is true on the last `say` of a turn, or on an empty one when the turn ends without text
+- event `heard`, `{"talk": "<talk id>", "text": "...", "at": <unix seconds>}`, once the master reads what you said, one per talk even when Claude Code reads several at once
+- a client ignores `say` before the `heard` of its own talk, and ends on the first `turn_end` after it, as `hc talk` does
+- event `state`, `{"state": "needs", "ask": "..."}`, when the master's state changes: `running`, `needs`, `review`, `done` or `parked`
+- a `: ping` comment every 15 seconds
+- the events live in the daemon's memory: once it restarts, a cursor from before gets every event since
 
 ## From your phone
 

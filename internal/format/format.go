@@ -125,6 +125,15 @@ func PinMark(t *api.Task) string {
 	return ""
 }
 
+// MasterMark is what the title of the master, the task you talk to by voice, starts with, after its pin
+// mark. Empty for any other task.
+func MasterMark(t *api.Task) string {
+	if t.MasterAt > 0 {
+		return "◆ "
+	}
+	return ""
+}
+
 // Row is one line of the tree: a task, or one of its child rows.
 type Row struct {
 	Task  *api.Task
@@ -219,9 +228,13 @@ func Branch(row Row) string {
 	return "├─"
 }
 
-// Who names the author of a log turn in five characters at most: you, agent, tool, or for a message
-// the board typed for another agent, the kind of sender its label names: coord, task, other or hc.
+// Who names the author of a log turn in five characters at most: you, voice for what you said by
+// voice, agent, tool, or for a message the board typed for another agent, the kind of sender its label
+// names: coord, task, other or hc.
 func Who(t transcript.Turn) string {
+	if t.Voice {
+		return "voice"
+	}
 	if t.From != "" {
 		switch strings.Fields(t.From)[0] {
 		case "coordinator":

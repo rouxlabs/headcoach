@@ -342,6 +342,7 @@ func TestWho(t *testing.T) {
 		{transcript.Turn{Who: "you", From: "task 1a2b3c4d"}, "task"},
 		{transcript.Turn{Who: "you", From: "an agent"}, "other"},
 		{transcript.Turn{Who: "you", From: "hc"}, "hc"},
+		{transcript.Turn{Who: "you", Voice: true}, "voice"},
 	} {
 		if got := Who(c.turn); got != c.want {
 			t.Errorf("Who(%+v) = %q, want %q", c.turn, got, c.want)

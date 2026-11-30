@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     hidden     INTEGER NOT NULL DEFAULT 0,
     parent     TEXT NOT NULL DEFAULT '',
     pinned_at  REAL NOT NULL DEFAULT 0,
+    master_at  REAL NOT NULL DEFAULT 0,
     delete_at  REAL NOT NULL DEFAULT 0,
     seen_at    REAL NOT NULL DEFAULT 0,
     created_at REAL NOT NULL,
@@ -216,6 +217,9 @@ type Task struct {
 	Parent string `json:"parent"`
 	// PinnedAt is when you pinned the task to the top of the board, as a Unix time. Zero: not pinned.
 	PinnedAt float64 `json:"pinned_at"`
+	// MasterAt is when you made the task the master, the one you talk to by voice, as a Unix time.
+	// One task at a time carries it. Zero: not the master.
+	MasterAt float64 `json:"master_at"`
 	// DeleteAt is when the daemon deletes the task, as a Unix time. Zero: it stays.
 	DeleteAt float64 `json:"delete_at"`
 	// SeenAt is when you last went into the task's session, as a Unix time. Zero: never.
@@ -288,6 +292,7 @@ func Open(path string) (*Store, error) {
 		{"tasks", "schedule", "TEXT NOT NULL DEFAULT ''"},
 		{"tasks", "parent", "TEXT NOT NULL DEFAULT ''"},
 		{"tasks", "pinned_at", "REAL NOT NULL DEFAULT 0"},
+		{"tasks", "master_at", "REAL NOT NULL DEFAULT 0"},
 		{"tasks", "delete_at", "REAL NOT NULL DEFAULT 0"},
 		{"tasks", "seen_at", "REAL NOT NULL DEFAULT 0"},
 		{"schedules", "timer", "INTEGER NOT NULL DEFAULT 0"},
@@ -358,16 +363,16 @@ func (s *Store) addColumn(table, column, decl string) error {
 // --- tasks ---------------------------------------------------------------------------
 
 const taskColumns = "id, title, prompt, state, cwd, repo, branch, profile, source, ask, ask_kind, last, remote," +
-	" persona, waiting, base, ends_at, model, effort, schedule, hidden, parent, pinned_at, delete_at, seen_at, created_at," +
-	" updated_at"
+	" persona, waiting, base, ends_at, model, effort, schedule, hidden, parent, pinned_at, master_at, delete_at, seen_at," +
+	" created_at, updated_at"
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanTask(row scanner) (*Task, error) {
 	var t Task
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.State, &t.Cwd, &t.Repo, &t.Branch, &t.Profile, &t.Source,
-		&t.Ask, &t.AskKind, &t.Last, &t.Remote, &t.Persona, &t.Waiting, &t.Base, &t.EndsAt, &t.Model, &t.Effort, &t.Schedule, &t.Hidden, &t.Parent, &t.PinnedAt, &t.DeleteAt,
-		&t.SeenAt, &t.CreatedAt, &t.UpdatedAt)
+		&t.Ask, &t.AskKind, &t.Last, &t.Remote, &t.Persona, &t.Waiting, &t.Base, &t.EndsAt, &t.Model, &t.Effort, &t.Schedule, &t.Hidden, &t.Parent, &t.PinnedAt, &t.MasterAt,
+		&t.DeleteAt, &t.SeenAt, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -429,9 +434,9 @@ func (s *Store) CreateTask(t Task, by string) (*Task, error) {
 		t.Source = "manual"
 	}
 	_, err := s.Exec(
-		"INSERT INTO tasks ("+taskColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		"INSERT INTO tasks ("+taskColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		t.ID, t.Title, t.Prompt, t.State, t.Cwd, t.Repo, t.Branch, t.Profile, t.Source, t.Ask, t.AskKind, t.Last,
-		t.Remote, t.Persona, t.Waiting, t.Base, t.EndsAt, t.Model, t.Effort, t.Schedule, false, t.Parent, 0, 0, 0, now, now,
+		t.Remote, t.Persona, t.Waiting, t.Base, t.EndsAt, t.Model, t.Effort, t.Schedule, false, t.Parent, 0, 0, 0, 0, now, now,
 	)
 	if err != nil {
 		return nil, err
@@ -535,6 +540,46 @@ func (s *Store) PinTask(id string, pinned bool) error {
 	}
 	_, err := s.Exec("UPDATE tasks SET pinned_at = ? WHERE id = ? AND pinned_at = 0", Now(), id)
 	return err
+}
+
+// SetMaster makes a task the master, and takes the mark off any other: one task carries it at a time.
+// A task that is the master already keeps when it became one. It leaves updated_at alone.
+func (s *Store) SetMaster(id string) error {
+	tx, err := s.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("UPDATE tasks SET master_at = 0 WHERE master_at > 0 AND id != ?", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE tasks SET master_at = ? WHERE id = ? AND master_at = 0", Now(), id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ClearMaster takes the master mark off, wherever it is.
+func (s *Store) ClearMaster() error {
+	_, err := s.Exec("UPDATE tasks SET master_at = 0 WHERE master_at > 0")
+	return err
+}
+
+// MoveMaster hands the master mark from one task to another, with when it was set, when the first one
+// carries it: a session you clear goes on as a new task, and stays the master.
+func (s *Store) MoveMaster(from, to string) error {
+	_, err := s.Exec("UPDATE tasks SET master_at = (SELECT master_at FROM tasks WHERE id = ?1)"+
+		" WHERE id = ?2 AND (SELECT master_at FROM tasks WHERE id = ?1) > 0", from, to)
+	if err != nil {
+		return err
+	}
+	_, err = s.Exec("UPDATE tasks SET master_at = 0 WHERE id = ? AND id != ?", from, to)
+	return err
+}
+
+// Master returns the task that carries the master mark, or nil when none does.
+func (s *Store) Master() (*Task, error) {
+	return scanTask(s.QueryRow("SELECT " + taskColumns + " FROM tasks WHERE master_at > 0 ORDER BY master_at DESC LIMIT 1"))
 }
 
 // SeeTask notes that you went into a task's session just now. It leaves updated_at alone: looking at

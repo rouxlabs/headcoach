@@ -491,6 +491,10 @@ func (b *Board) cleared(p Payload, sess *store.Session, task *store.Task) error 
 	if err != nil {
 		return err
 	}
+	// The master is the session you talk to, whatever task it is on: the mark goes on with it.
+	if err := b.st.MoveMaster(task.ID, taskID); err != nil {
+		return err
+	}
 	return b.Link(sess.SessionID, taskID)
 }
 

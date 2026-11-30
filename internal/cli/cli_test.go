@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/rouxlabs/headcoach/internal/api"
+	"github.com/rouxlabs/headcoach/internal/board"
 	"github.com/rouxlabs/headcoach/internal/client"
 	"github.com/rouxlabs/headcoach/internal/config"
 	"github.com/rouxlabs/headcoach/internal/herdr"
@@ -31,16 +33,18 @@ import (
 
 // fakeTmux is a tmux where every pane it was told about exists, and that remembers what was typed.
 type fakeTmux struct {
-	panes map[string]bool
-	sent  []string
+	panes  map[string]bool
+	sent   []string
+	screen string            // what its panes show, "the screen" unless set
+	onSend func(text string) // what the session does with a message typed into it
 }
 
 func (f *fakeTmux) Installed() bool                                     { return true }
 func (f *fakeTmux) Available() bool                                     { return true }
 func (f *fakeTmux) Panes(socket string) map[string]bool                 { return f.panes }
 func (f *fakeTmux) RenameWindow(pane, name, socket string)              {}
-func (f *fakeTmux) Capture(pane, socket string) string                  { return "the screen\n" }
-func (f *fakeTmux) CaptureStyled(pane, socket string) string            { return "the screen\n" }
+func (f *fakeTmux) Capture(pane, socket string) string                  { return cmp.Or(f.screen, "the screen\n") }
+func (f *fakeTmux) CaptureStyled(pane, socket string) string            { return f.Capture(pane, socket) }
 func (f *fakeTmux) KillPane(pane, socket string)                        { delete(f.panes, pane) }
 func (f *fakeTmux) SendKeys(pane string, keys []string, s string) error { return tmux.CheckKeys(keys) }
 func (f *fakeTmux) TypeText(pane, text, socket string) error            { return nil }
@@ -50,6 +54,9 @@ func (f *fakeTmux) NewSession(w tmux.Window) (string, error)            { return
 
 func (f *fakeTmux) SendText(pane, text, socket string) error {
 	f.sent = append(f.sent, pane+"|"+text)
+	if f.onSend != nil {
+		f.onSend(text)
+	}
 	return nil
 }
 
@@ -92,6 +99,9 @@ func newFixture(t *testing.T) *fixture {
 	f.srv = server.New(cfg, st, f.tmux)
 	web := httptest.NewServer(f.srv.Handler())
 	t.Cleanup(func() { web.Close(); st.Close() })
+	looking := make(chan struct{})
+	go f.srv.RunTalk(looking) // as the daemon does: what the master writes is read at once
+	t.Cleanup(func() { close(looking) })
 	f.url = web.URL
 	return f
 }
@@ -218,6 +228,173 @@ func TestLs(t *testing.T) {
 	if lines = strings.Split(f.ok("ls"), "\n"); !strings.HasPrefix(lines[1], "need0001") {
 		t.Errorf("ls after unpin:\n%s", strings.Join(lines, "\n"))
 	}
+}
+
+func TestMaster(t *testing.T) {
+	f := newFixture(t)
+	if code, _, errOut := f.hc("master"); code != 1 || !strings.Contains(errOut, "hc master <task>") {
+		t.Errorf("master without one gave %d %q", code, errOut)
+	}
+	f.hook("UserPromptSubmit", "mast0001", "%1", map[string]any{"prompt": "drive the others"})
+	if out := f.ok("master", "mast"); out != "mast0001  Running  ◆ drive the others\n" {
+		t.Errorf("master <task> printed %q", out)
+	}
+	if out := f.ok("master"); out != "mast0001  Running  ◆ drive the others\n" {
+		t.Errorf("master printed %q", out)
+	}
+	if lines := strings.Split(f.ok("ls"), "\n"); !strings.HasSuffix(lines[1], "  ◆ drive the others") {
+		t.Errorf("ls with a master:\n%s", strings.Join(lines, "\n"))
+	}
+	var shown struct {
+		Task api.Task `json:"task"`
+	}
+	if err := json.Unmarshal([]byte(f.ok("master", "--json")), &shown); err != nil || !shown.Task.Master {
+		t.Errorf("master --json: %+v, %v", shown, err)
+	}
+	if out := f.ok("master", "off"); out != "No task is the master now\n" {
+		t.Errorf("master off printed %q", out)
+	}
+}
+
+func TestTalk(t *testing.T) {
+	f := newFixture(t)
+	if code, _, errOut := f.hc("talk", "hello"); code != 1 || !strings.Contains(errOut, "hc master <task>") {
+		t.Errorf("talk without a master gave %d %q", code, errOut)
+	}
+	for _, bad := range [][]string{{"talk"}, {"talk", "--follow", "hello"}, {"talk", "--follow", "--no-wait"}, {"talk", "--timeout", "soon", "hi"}} {
+		if code, _, _ := f.hc(bad...); code != 2 {
+			t.Errorf("hc %v exited %d", bad, code)
+		}
+	}
+	transcript := filepath.Join(f.tmp, "mast0001.jsonl")
+	os.WriteFile(transcript, nil, 0o644)
+	f.hook("UserPromptSubmit", "mast0001", "%1", map[string]any{"prompt": "drive the others", "transcript_path": transcript})
+	f.ok("master", "mast0001")
+	// Words would be lost on a screen where something covers the prompt.
+	if code, _, errOut := f.hc("talk", "--no-wait", "hello"); code != 1 || !strings.Contains(errOut, "The master's prompt is not on its screen") {
+		t.Errorf("talk on a covered prompt gave %d %q", code, errOut)
+	}
+	f.listens(transcript)
+	if out := f.ok("talk", "--no-wait", "are", "you", "there"); out != "mast0001  sent to the master\n" {
+		t.Errorf("talk --no-wait printed %q", out)
+	}
+	if f.tmux.sent[0] != "%1|[voice] are you there" {
+		t.Errorf("typed %q", f.tmux.sent)
+	}
+	// What the master says before your words are in its transcript belongs to what it was doing:
+	// only what it says after is printed, until its turn ends.
+	go func() {
+		f.waitMessages(2)
+		f.write(transcript, agentLine("Still on the last one."), voiceLine("how is it going"),
+			agentLine("Checking `1a2b3c4d`."), agentLine("All **quiet**."))
+		f.hook("Stop", "mast0001", "%1", map[string]any{"last_assistant_message": "All **quiet**."})
+	}()
+	if out := f.ok("talk", "how", "is", "it", "going"); out != "Checking.\nAll quiet.\n" {
+		t.Errorf("talk printed %q", out)
+	}
+	// A question that ends the turn is the answer, also when the Stop hook comes before the transcript.
+	go func() {
+		f.waitMessages(3)
+		f.write(transcript, voiceLine("is it ready"))
+		f.hook("UserPromptSubmit", "mast0001", "%1", map[string]any{"prompt": "[voice] is it ready", "transcript_path": transcript})
+		f.hook("Stop", "mast0001", "%1", map[string]any{"last_assistant_message": "Shall I merge it?"})
+		time.Sleep(50 * time.Millisecond)
+		f.write(transcript, agentLine("Shall I merge it?"))
+	}()
+	if out := f.ok("talk", "is", "it", "ready"); out != "Shall I merge it?\n" {
+		t.Errorf("talk ending on a question printed %q", out)
+	}
+	// A dialog stops the wait, also before the master reads your words: the turn cannot end before you
+	// answer it.
+	go func() {
+		f.waitMessages(4)
+		f.hook("UserPromptSubmit", "mast0001", "%1", map[string]any{"prompt": "go on", "transcript_path": transcript})
+		f.hook("Notification", "mast0001", "%1", map[string]any{"notification_type": "permission_prompt", "message": "Allow Bash?"})
+	}()
+	if code, _, errOut := f.hc("talk", "merge", "it"); code != 1 || !strings.Contains(errOut, "The master waits for you: Allow Bash?") {
+		t.Errorf("talk into a dialog gave %d %q", code, errOut)
+	}
+	f.hook("Stop", "mast0001", "%1", map[string]any{"last_assistant_message": "Merged."})
+	if code, _, errOut := f.hc("talk", "--timeout", "200ms", "and now?"); code != 1 || !strings.Contains(errOut, "did not end within 200ms") {
+		t.Errorf("talk with no answer gave %d %q", code, errOut)
+	}
+	// From a session it is an agent that talks, and the master takes it for no voice of yours.
+	t.Setenv("CLAUDECODE", "1")
+	if code, _, errOut := f.hc("talk", "approve it"); code != 1 || !strings.Contains(errOut, "hc reply mast0001") {
+		t.Errorf("talk from a session gave %d %q", code, errOut)
+	}
+}
+
+func TestTalkJSON(t *testing.T) {
+	f := newFixture(t)
+	transcript := filepath.Join(f.tmp, "mast0001.jsonl")
+	os.WriteFile(transcript, nil, 0o644)
+	f.hook("UserPromptSubmit", "mast0001", "%1", map[string]any{"prompt": "drive", "transcript_path": transcript})
+	f.ok("master", "mast0001")
+	f.listens(transcript)
+	go func() {
+		f.waitMessages(1)
+		f.write(transcript, voiceLine("wrap up"), agentLine("Done."))
+		f.hook("Stop", "mast0001", "%1", map[string]any{"last_assistant_message": "Done."})
+	}()
+	lines := strings.Split(strings.TrimSpace(f.ok("talk", "--json", "wrap up")), "\n")
+	var events []client.Event
+	for _, line := range lines {
+		var ev client.Event
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		events = append(events, ev)
+	}
+	// One object per event, its data as the stream has it: the master heard you, then the end of its turn.
+	if len(events) != 2 || events[0].Name != "heard" || !strings.HasPrefix(string(events[0].Data), `{"talk":"`) ||
+		events[1].Name != "say" || !strings.HasPrefix(string(events[1].Data), `{"text":"Done.","turn_end":true,`) ||
+		!strings.HasPrefix(lines[1], `{"event":"say","id":"`) {
+		t.Errorf("talk --json printed:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// listens shows Claude Code's prompt on the master's screen, and queues what is typed into it, as
+// Claude Code does while it works.
+func (f *fixture) listens(transcript string) {
+	rule := strings.Repeat("─", 40)
+	f.tmux.screen = "⏺ Done.\n\n" + rule + "\n❯ \n" + rule + "\n"
+	f.tmux.onSend = func(text string) {
+		raw, _ := json.Marshal(text)
+		f.write(transcript, fmt.Sprintf(`{"type":"queue-operation","operation":"enqueue","content":%s}`, raw))
+	}
+}
+
+// waitMessages waits until the daemon has given the master n messages.
+func (f *fixture) waitMessages(n int) {
+	for sent, _ := f.st.Messages("mast0001"); len(sent) < n; sent, _ = f.st.Messages("mast0001") {
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// write adds lines to a transcript.
+func (f *fixture) write(path string, lines ...string) {
+	fh, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		f.t.Error(err)
+		return
+	}
+	defer fh.Close()
+	for _, line := range lines {
+		fmt.Fprintln(fh, line)
+	}
+}
+
+// agentLine is a transcript line of the agent writing text.
+func agentLine(text string) string {
+	raw, _ := json.Marshal(text)
+	return fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"text","text":%s}]}}`, raw)
+}
+
+// voiceLine is a transcript line of your words, typed by hc talk.
+func voiceLine(text string) string {
+	raw, _ := json.Marshal(board.VoiceLabel + text)
+	return fmt.Sprintf(`{"type":"user","message":{"content":%s}}`, raw)
 }
 
 // A reply an agent sends from its session reaches the other task with a label, and show names the sender.
