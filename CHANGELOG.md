@@ -11,6 +11,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 - one task can be the master, the task you talk to by voice: `hc master <task>` sets it, `hc master off` takes it off, the board and `hc ls` mark it ◆, the web board tags it `master`, and a `/clear` keeps it on the session
 - `hc talk "<text>"` says something to the master and prints what it says back until its turn ends, and `hc talk --follow` prints all it says; `POST /api/talk` and the `GET /api/talk/events` stream let a phone or a push-to-talk key do the same, the answer read aloud, a `heard` event telling where the answer to your words starts; it refuses when something covers the master's prompt, and says when your words were not delivered
 
+### Fixed
+
+- `hc reply` and `hc talk` reach a session again once Escape took its dialog down: they no longer say it shows a dialog when its prompt is back on screen
+
 ## [1.4.0] - 2026-11-30
 
 Only you reach your board now. Another account on the computer, another website or a proxy to the port needs a pairing, and a session can no longer act on a task it does not drive: its keys, slash commands and resets go only to the tasks under it. Nothing to do after `hc update`; a browser the board cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`. The board's files are readable by you only, and agents' text can no longer rewrite your terminal.

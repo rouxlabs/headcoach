@@ -609,6 +609,17 @@ func isDialog(task *store.Task) bool {
 	return task.State == "needs" && (task.AskKind == "permission" || task.AskKind == "dialog")
 }
 
+// showsDialog tells whether a session shows the dialog its task waits on. Escape takes a dialog down
+// with no hook to say so: once Claude Code's prompt is back on screen, empty or with a dim suggestion
+// in it, the dialog is gone. Herdr's screen is not read: its word stands.
+func (s *Server) showsDialog(task *store.Task, sess *store.Session) bool {
+	if !isDialog(task) || sess.Pane == "" {
+		return isDialog(task)
+	}
+	_, shown := promptBox(s.tmux.CaptureStyled(sess.Pane, sess.Socket))
+	return !shown
+}
+
 // freeTextRe finds the option of a question dialog that takes a typed answer, its number, and the cursor
 // when it is already on it. chatRe finds the option every question dialog ends with.
 var (
@@ -1496,8 +1507,9 @@ func (s *Server) reply(r *http.Request) (any, error) {
 		return s.refreshed(task.ID)
 	}
 	kind := "message"
+	dialog := s.showsDialog(task, sess)
 	switch {
-	case sess.Pane == "" && isDialog(task):
+	case sess.Pane == "" && dialog:
 		// Herdr takes no prompt while a dialog shows.
 		return nil, fail(409, "The session runs in Herdr: answer its dialog with its keys, or in Herdr.")
 	case sess.Pane == "":
@@ -1505,7 +1517,7 @@ func (s *Server) reply(r *http.Request) (any, error) {
 		if err := s.Herdr.Prompt(sess.HerdrPane, text, sess.HerdrSocket); err != nil {
 			return nil, fail(502, "herdr could not deliver the message: %v", err)
 		}
-	case isDialog(task):
+	case dialog:
 		if text = oneLine(text); text == "" {
 			return nil, fail(400, "The message is empty")
 		}

@@ -413,6 +413,16 @@ func TestReply(t *testing.T) {
 	f.wantError(f.post(path, obj{"text": "no"}), 409)
 	eq(t, []any{len(f.tmux.pressed), len(f.tmux.typed)}, []any{0, 0})
 
+	// Escape takes a dialog down with no hook to say so: once the prompt is back, empty or with a dim
+	// suggestion in it, a reply is a message again.
+	f.hook("PreToolUse", "s1", obj{"tool_name": "AskUserQuestion", "tool_input": obj{"questions": []any{obj{"question": "A or B?"}}}})
+	for _, screen := range []string{interruptedScreen, "  ⎿  Interrupted · What should Claude do instead?\n\n" + rule + "\n❯ \n" + rule + "\n"} {
+		f.tmux.screen, f.tmux.sent, f.tmux.pressed, f.tmux.typed = screen, nil, nil, nil
+		f.ok(f.post(path, obj{"text": "do B"}))
+		eq(t, f.tmux.sent, []string{"%1|do B|"})
+		eq(t, []any{len(f.tmux.pressed), len(f.tmux.typed)}, []any{0, 0})
+	}
+
 	f.hook("PostToolUse", "s1", obj{"tool_name": "AskUserQuestion"})
 	f.tmux.fail = "pane is dead"
 	f.wantError(f.post(path, obj{"text": "x"}), 502)

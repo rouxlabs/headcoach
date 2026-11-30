@@ -127,12 +127,25 @@ func TestTalkRefusals(t *testing.T) {
 			t.Errorf("on %q: %s", screen, got.raw)
 		}
 	}
-	f.tmux.screen = idleScreen
+	f.tmux.screen = "Bash command\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n"
 	f.hook("Notification", "s1", obj{"notification_type": "permission_prompt", "message": "Allow Bash?"})
-	f.wantError(f.post("/api/talk", obj{"text": "hello"}), 409)
+	if got := f.wantError(f.post("/api/talk", obj{"text": "hello"}), 409); !strings.Contains(got.str("error"), "shows a dialog") {
+		t.Errorf("talk into a dialog: %s", got.raw)
+	}
 	eq(t, len(f.tmux.sent), 0)
 	eq(t, f.count("messages"), 0)
+	// Escape takes the dialog down with no hook to say so: the prompt on screen says it is gone.
+	f.tmux.screen = interruptedScreen
+	if got := f.post("/api/talk", obj{"text": "hello"}); got.status != 202 {
+		t.Errorf("talk after Escape answered %d %s", got.status, got.raw)
+	}
+	eq(t, f.tmux.sent, []string{"%1|[voice] hello|"})
 }
+
+// interruptedScreen is Claude Code after Escape took a dialog down: its prompt is back, a dim
+// suggestion in it.
+var interruptedScreen = "⏺ Bash(make check)\n  ⎿  Interrupted · What should Claude do instead?\n\n" + rule +
+	"\n\x1b[39m❯\u00a0\x1b[2mcheck on the child task\x1b[0m\n" + rule + "\n  ? for shortcuts\n"
 
 // Words the master never takes are not delivered, and say so: what took the keys came up after the
 // look at its screen, or did not show. They are forgotten, and not in its log.
