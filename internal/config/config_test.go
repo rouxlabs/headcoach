@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -17,6 +18,22 @@ func isolate(t *testing.T) string {
 	t.Setenv("HC_PORT", "")
 	t.Setenv("HC_DB", "")
 	return tmp
+}
+
+// A test that sets none of them still lands nowhere near the real board.
+func TestTestsKeepOffTheRealBoard(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	for _, path := range []string{StateDir(), DataDir(), Path(), Default().DB, os.Getenv("CLAUDE_CONFIG_DIR")} {
+		if !strings.Contains(path, "hc-test-") || strings.HasPrefix(path, home+string(filepath.Separator)) {
+			t.Errorf("a test would use %s", path)
+		}
+	}
+	if url := os.Getenv("HC_URL"); url != "http://127.0.0.1:9" {
+		t.Errorf("HC_URL = %s", url)
+	}
+	if dir := os.Getenv("GIT_DIR"); dir != "" {
+		t.Errorf("GIT_DIR = %s", dir)
+	}
 }
 
 func write(t *testing.T, path, text string) {
