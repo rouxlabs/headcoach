@@ -29,16 +29,74 @@ type queued struct {
 // branch, or merged through a pull request it opened.
 func (s *Server) reviewQueue(r *http.Request) (any, error) {
 	s.mu.Lock()
-	list, metrics, err := s.reviewBoard()
+	list, err := s.reviewBoard()
+	var metrics api.ReviewMetrics
+	if err == nil {
+		metrics, err = s.reviewMetrics(store.Now())
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
+	out := api.Review{Items: []api.ReviewItem{}, Metrics: metrics}
+	items, delivered := s.shipped(list)
+	out.Items = append(out.Items, items...)
+	if len(delivered) == 0 {
+		return out, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.deliver(delivered); err != nil {
+		return nil, err
+	}
+	out.Metrics, err = s.reviewMetrics(store.Now())
+	return out, err
+}
+
+// ShipCheck moves to Done the tasks in Review whose change has shipped, as reading the review queue does,
+// without a board open. The forge is asked no more often for it.
+func (s *Server) ShipCheck() error {
+	s.mu.Lock()
+	list, err := s.reviewBoard()
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	_, delivered := s.shipped(list)
+	if len(delivered) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deliver(delivered)
+}
+
+// deliver moves to Done the tasks whose change shipped, unless something happened to them since they were read.
+func (s *Server) deliver(delivered []store.Task) error {
+	for _, was := range delivered {
+		now, err := s.st.Task(was.ID)
+		if err != nil {
+			return err
+		}
+		if now == nil || now.State != was.State || now.UpdatedAt != was.UpdatedAt {
+			continue
+		}
+		if _, err := s.st.SetState(was.ID, "done", "delivered", nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// shipped looks at git, the transcripts and the forge for the tasks read from the board: it returns the
+// review items of those whose change has not shipped, and the tasks of those whose change has: pushed to
+// the default branch, or merged through a pull request they opened. It holds no lock.
+func (s *Server) shipped(list []queued) ([]api.ReviewItem, []store.Task) {
 	tests, err := review.TestMatcher(s.cfg.TestPattern)
 	if err != nil {
 		log.Printf("test_pattern: %v: no test run is shown", err)
 	}
-	out := api.Review{Items: []api.ReviewItem{}, Metrics: metrics}
+	var items []api.ReviewItem
 	var delivered []store.Task
 	for _, q := range list {
 		item := q.item
@@ -70,28 +128,9 @@ func (s *Server) reviewQueue(r *http.Request) (any, error) {
 			delivered = append(delivered, item.Task.Task)
 			continue
 		}
-		out.Items = append(out.Items, item)
+		items = append(items, item)
 	}
-	if len(delivered) == 0 {
-		return out, nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, was := range delivered {
-		now, err := s.st.Task(was.ID)
-		if err != nil {
-			return nil, err
-		}
-		// Whatever happened to the task since it was read wins.
-		if now == nil || now.State != "review" || now.UpdatedAt != was.UpdatedAt {
-			continue
-		}
-		if _, err := s.st.SetState(was.ID, "done", "delivered", nil); err != nil {
-			return nil, err
-		}
-	}
-	out.Metrics, err = s.reviewMetrics(store.Now())
-	return out, err
+	return items, delivered
 }
 
 // delivery tells how a change ships, from what the task did: see api.ReviewItem.
@@ -109,36 +148,32 @@ func delivery(pr bool, c *review.Change) string {
 	return ""
 }
 
-// reviewBoard reads the tasks in Review, the one waiting longest first, and the metrics.
-func (s *Server) reviewBoard() ([]queued, api.ReviewMetrics, error) {
+// reviewBoard reads the tasks in Review, the one waiting longest first.
+func (s *Server) reviewBoard() ([]queued, error) {
 	now := store.Now()
-	metrics, err := s.reviewMetrics(now)
-	if err != nil {
-		return nil, metrics, err
-	}
 	tasks, err := s.st.Tasks("WHERE state = 'review'")
 	if err != nil {
-		return nil, metrics, err
+		return nil, err
 	}
 	var out []queued
 	for i := range tasks {
 		task := &tasks[i]
 		view, err := s.view(task, false)
 		if err != nil {
-			return nil, metrics, err
+			return nil, err
 		}
 		q := queued{item: api.ReviewItem{Task: *view}}
 		var since sql.NullFloat64
 		err = s.st.QueryRow("SELECT max(at) FROM history WHERE task_id = ? AND state = 'review'", task.ID).Scan(&since)
 		if err != nil {
-			return nil, metrics, err
+			return nil, err
 		}
 		if since.Valid {
 			q.item.Waited = int(now - since.Float64)
 		}
 		sessions, err := s.st.TaskSessions(task.ID)
 		if err != nil {
-			return nil, metrics, err
+			return nil, err
 		}
 		// Sub-agents first: a link the session gives wins over one a sub-agent mentions.
 		agentFiles := map[string]string{}
@@ -150,12 +185,12 @@ func (s *Server) reviewBoard() ([]queued, api.ReviewMetrics, error) {
 		}
 		q.transcripts = append(q.transcripts, transcripts(sessions)...)
 		if q.reviewer, err = s.lastReviewer(task.ID, agentFiles); err != nil {
-			return nil, metrics, err
+			return nil, err
 		}
 		out = append(out, q)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].item.Waited > out[j].item.Waited })
-	return out, metrics, nil
+	return out, nil
 }
 
 // reviewerRe matches the type of a sub-agent that reviews: reviewer, code-reviewer, pr_reviewer.

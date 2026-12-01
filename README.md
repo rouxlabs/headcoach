@@ -230,10 +230,10 @@ Then:
 - commits on another branch with no pull request show `no PR yet`
 - `o` opens the pull request in the browser, or else the diff of the commits in git's pager
 - `enter` shows the task on the board
-- a task whose change has shipped moves to Done when the queue is read
+- a task whose change has shipped moves to Done: the daemon looks every 45 seconds, queue open or not, whether the task's session has ended or not
 - shipped is pushed to the default branch by the task, with nothing left to commit
 - or merged, through a pull request the task opened or that holds its commits
-- the queue asks `gh` or `glab` about a pull request only while it is open, at most every 2 minutes
+- the daemon asks `gh` or `glab` about a pull request only while it is open, at most every 2 minutes
 - the last line: how long a task waited in Review on average, and the average cost of a task Done, over 7 days
 
 ## Coordinators

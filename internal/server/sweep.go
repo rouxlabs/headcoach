@@ -26,13 +26,17 @@ const (
 )
 
 // RunSweep tidies the board until stop is closed: once right away, then every sweepEvery. It closes the
-// sessions whose process is gone and hides what stayed long enough in Done. A board needs no client open for it.
+// sessions whose process is gone, hides what stayed long enough in Done, and moves what shipped to Done.
+// A board needs no client open for it.
 func (s *Server) RunSweep(stop <-chan struct{}) {
 	tick := time.NewTicker(sweepEvery)
 	defer tick.Stop()
 	for {
 		if err := s.Sweep(time.Now()); err != nil {
 			log.Printf("sweep: %v", err)
+		}
+		if err := s.ShipCheck(); err != nil {
+			log.Printf("review: %v", err)
 		}
 		select {
 		case <-stop:
