@@ -100,7 +100,7 @@ Then:
 | `u` | update: install the latest release, after its notes and a yes |
 | `h` | hide a Done task, or show a hidden one again; a Done task stays on the board, dimmed, until you hide it or `done_hide_after` passes, see [Configuration](#configuration) |
 | `d` | show or hide the hidden Done tasks |
-| `x` | delete from the board, with the tasks under it |
+| `x` | delete from the board, with the tasks under it; `k` in place of `y` ends their sessions in the board's tmux too, never one in yours or in Herdr |
 | `X` | delete from the board in 10 minutes, without a question; `X` again keeps it |
 | `v` | select: `space` ticks tasks, then `x`, `m`, `p` or `h` deletes, moves, parks or hides all of them after one y / n, `esc` leaves |
 | `?` | help |
@@ -129,7 +129,7 @@ Then:
 - `hc inbox [<id>]` lists what a task heard from the tasks it drives
 - `hc handoff [init | path] [<id>]` prints a task's handoff file, `hc reset <id>` starts it again from there
 - `hc team [<id>]` shows the tasks a task drives, where each stands, and what waits on you among them
-- `hc rm <id>` deletes a task from the board, with the tasks under it; the Claude sessions stay
+- `hc rm <id>` deletes a task from the board, with the tasks under it; the Claude sessions stay, unless `--kill` ends those in the board's tmux, never one in yours or in Herdr; from a session, only those of the tasks it drives; the web board's Delete offers the same
 - `hc pin <id>` pins a task to the top of the board, under those pinned before it, `hc unpin <id>` takes the pin off; `hc ls` marks its title with ▲, the web board tags it `pinned`, and its panel has a Pin to top button
 - `hc master <id>` makes a task the master, the one you talk to by voice, `hc master` prints it, `hc master off` takes the mark off; the board and `hc ls` mark its title with ◆, see [Talk by voice](#talk-by-voice)
 - `hc talk "<text>"` says something to the master and prints what it says back until its turn ends; `--no-wait` only sends, `--follow` prints all it says until you stop it

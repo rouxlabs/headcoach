@@ -63,7 +63,7 @@ func newDaemon(t *testing.T) *daemon {
 	d := &daemon{}
 	d.web = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		d.calls = append(d.calls, strings.TrimSpace(r.Method+" "+r.URL.Path+" "+string(body)))
+		d.calls = append(d.calls, strings.TrimSpace(r.Method+" "+r.URL.RequestURI()+" "+string(body)))
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/ask"):
@@ -177,6 +177,37 @@ func run(t *testing.T, m model, cmd tea.Cmd) model {
 		t.Fatal("the key started nothing")
 	}
 	return send(t, m, cmd())
+}
+
+// x offers k to end the sessions of the board's tmux with the tasks, and only when there is one.
+func TestDeleteCanEndTheSession(t *testing.T) {
+	d := newDaemon(t)
+	boss, kid, yours := task("boss0001", "running", 1), task("kid00001", "running", 2), task("your0001", "running", 3)
+	boss.Tmux, kid.Tmux, kid.Parent, yours.Tmux = "hc", "hc", "boss0001", "own"
+	m := loaded(t, d, boss, kid, yours)
+	m, _ = press(t, m, "x")
+	if m.noteText != "Delete boss0001 title boss0001 with 1 task under it?  y / n, or k to end their 2 sessions in the board's tmux too" {
+		t.Fatalf("x asked %q", m.noteText)
+	}
+	m, cmd := press(t, m, "k")
+	m = run(t, m, cmd)
+	if !slices.Equal(d.calls, []string{"DELETE /api/tasks/boss0001?kill=1"}) || m.view != viewBoard {
+		t.Errorf("k sent %v, view %v", d.calls, m.view)
+	}
+
+	m = loaded(t, d, yours)
+	m, _ = press(t, m, "x")
+	if m.noteText != "Delete your0001 title your0001?  y / n" {
+		t.Fatalf("x asked %q", m.noteText)
+	}
+	if m, _ = press(t, m, "k"); m.view != viewNote {
+		t.Error("k answered a question that does not offer it")
+	}
+	m, cmd = press(t, m, "y")
+	run(t, m, cmd)
+	if d.calls[len(d.calls)-1] != "DELETE /api/tasks/your0001" {
+		t.Errorf("y sent %v", d.calls)
+	}
 }
 
 func TestRowsOrderFilterAndDone(t *testing.T) {

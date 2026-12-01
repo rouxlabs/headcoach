@@ -659,14 +659,17 @@ function topOf(t) {
   return t.id;
 }
 // underCount is how many tasks are under a task at any depth, hidden ones too: a delete takes them all.
-function underCount(id) {
+function underCount(id) { return withUnder(id).size - 1; }
+function withUnder(id) {
   const seen = new Set([id]);
   for (const queue = [id]; queue.length; ) {
     const up = queue.shift();
     for (const x of tasks) if (x.parent === up && !seen.has(x.id)) { seen.add(x.id); queue.push(x.id); }
   }
-  return seen.size - 1;
+  return seen;
 }
+// boardSessions counts the live sessions in the board's own tmux that a delete of a task can end with it.
+function boardSessions(id) { const ids = withUnder(id); return tasks.filter(x => ids.has(x.id) && x.tmux === "hc").length; }
 // branchHtml draws branches of a tree, or how many tasks a task drives, in the color of its tree.
 const branchHtml = (text, top) => text ? `<span class="tree" style="color: ${teamColor(top)}">${text}</span>` : "";
 const drivesHtml = (kids, top) => branchHtml(kids ? ` \u25be ${kids}` : "", top);
@@ -904,6 +907,7 @@ function renderDrawer() {
         ${inBoard && t.tmux !== "herdr" ? "" : `<button class="btn small" type="button" id="term">${termLabel}</button>`}
         <button class="btn small" type="button" id="pin">${t.pinned ? "Unpin" : "Pin to top"}</button>
         <button class="btn small danger" type="button" id="del">${!confirmDelete ? "Delete" : underCount(t.id) ? `Confirm delete with ${underCount(t.id)} under it` : "Confirm delete"}</button>
+        ${confirmDelete && boardSessions(t.id) ? `<button class="btn small danger" type="button" id="delkill">Delete and end ${boardSessions(t.id) > 1 ? `their ${boardSessions(t.id)} sessions` : "its session"}</button>` : ""}
       </div>
     </div>
     ${t.agents.length ? `<div><div class="label">Sub-agents and background jobs</div>${kidsHtml(t, "plain")}</div>` : ""}
@@ -1025,6 +1029,7 @@ document.addEventListener("click", e => {
     if (!confirmDelete) { confirmDelete = true; renderDrawer(); return; }
     const id = openId; closeDrawer(); act(() => api("DELETE", `/api/tasks/${id}`)); return;
   }
+  if (t.id === "delkill") { const id = openId; closeDrawer(); act(() => api("DELETE", `/api/tasks/${id}?kill=1`)); return; }
   if (t.id === "copy") {
     const text = $("#cmdtext").textContent;
     const fallback = () => { const r = document.createRange(); r.selectNodeContents($("#cmdtext")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); };

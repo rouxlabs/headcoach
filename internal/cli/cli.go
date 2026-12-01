@@ -168,7 +168,9 @@ func init() {
 		{name: "adopt", args: task, help: "move a session from your tmux into the board's own tmux", min: 1, max: 1, run: cmdAdopt},
 		{name: "screen", args: task, help: "print what a task's terminal is showing", min: 1, max: 1, run: cmdScreen},
 		{name: "keys", args: task + " <key>...", help: "press keys in a task's terminal to answer a dialog, e.g. Down Enter; from a session, only in the tasks it drives", min: 2, max: -1, run: cmdKeys},
-		{name: "rm", args: task, help: "delete a task and the tasks under it from the board (the Claude sessions are kept)", min: 1, max: 1, run: cmdRm},
+		{name: "rm", args: task, help: "delete a task and the tasks under it from the board (the Claude sessions are kept, unless --kill)", min: 1, max: 1, run: cmdRm, flags: []flag{
+			{name: "kill", short: "k", help: "end their Claude sessions too, those in the board's own tmux; never one in your tmux or in Herdr; from a session, only those of the tasks it drives"},
+		}},
 		{name: "schedule", args: "[ls | add <prompt>... | run|pause|resume|rm <schedule> | timer <schedule> <duration|off> | model|effort <schedule> <value|default>]", max: -1, run: cmdSchedule,
 			help: "tasks that start themselves at a time of day, or on a cron line", flags: []flag{
 				{name: "at", value: true, help: "add: time of day, HH:MM"},
@@ -1137,13 +1139,21 @@ func cmdRm(e *env, p parsed) error {
 	var out struct {
 		Deleted  string   `json:"deleted"`
 		Children []string `json:"children"`
+		Ended    []string `json:"ended"`
 	}
-	if err := e.client.Call("DELETE", "/api/tasks/"+p.args[0], nil, &out); err != nil {
+	path := "/api/tasks/" + p.args[0]
+	if p.has("kill") {
+		path += "?kill=1"
+	}
+	if err := e.client.Call("DELETE", path, nil, &out); err != nil {
 		return err
 	}
 	e.printf("deleted %s", board.Short(out.Deleted))
 	if n := len(out.Children); n > 0 {
 		e.printf(" with %s under it", format.Counted(n, "task"))
+	}
+	if n := len(out.Ended); n > 0 {
+		e.printf(", %s ended", format.Counted(n, "session"))
 	}
 	e.printf("\n")
 	return nil
