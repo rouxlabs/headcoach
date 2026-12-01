@@ -120,6 +120,13 @@ button, select, textarea, input { font: inherit; color: inherit; }
 .s-needs .dot { background: var(--need); }
 .s-review .dot { background: var(--rev); }
 .col.s-needs .col-head h2 { color: var(--need); }
+/* Parked and Done fold to their head, a tap opens them; folded, a column is still a drop target. */
+.col-head.fold { cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
+.col-head.fold:hover h2, .col-head.fold:focus-visible h2 { color: var(--fg); }
+.col-head .chev { color: var(--muted); font-size: 12px; width: 1em; text-align: center; flex: none; }
+.col.folded .col-head { border-bottom: 0; }
+.list tr.fold td { padding: 0; background: var(--panel); }
+.list tr.fold .col-head { border-bottom: 0; font-family: var(--sans); }
 .cards { display: flex; flex-direction: column; gap: 8px; padding: 8px; min-height: 64px; }
 .empty { color: var(--muted); font-size: 12px; padding: 12px 4px; text-align: center; }
 
@@ -369,7 +376,8 @@ a.tag:hover { background: var(--accent); color: var(--on-accent); }
 
   .board { display: flex; flex-direction: column; gap: 16px; overflow: visible; }
   .col { background: none; border: 0; }
-  .col:has(> .cards > .empty) { display: none; }
+  .col:has(> .cards > .empty), .col.folded.nil { display: none; }
+  .col-head.fold { min-height: 44px; padding-bottom: 0; }
   .col.s-needs { order: 1; } .col.s-running { order: 2; } .col.s-review { order: 3; }
   .col.s-backlog { order: 4; } .col.s-parked { order: 5; } .col.s-done { order: 6; }
   .col-head { padding: 0 2px 6px; }
@@ -460,6 +468,19 @@ const POLL_MS = 2000;
 let tasks = [], detail = null, team = null, openId = null, dragId = null, view = "board";
 let boardSig = "", detailSig = "", loaded = false, confirmDelete = false, editingTitle = false;
 try { if (localStorage.getItem("view") === "list") view = "list"; } catch (err) {}
+// folded says which states show only their name and count, on the board, the list and a phone: Parked
+// and Done until this browser opens them.
+let folded = { parked: true, done: true };
+try { folded = { ...folded, ...JSON.parse(localStorage.getItem("folded") || "{}") }; } catch (err) {}
+function toggleFold(state) {
+  folded[state] = !folded[state];
+  try { localStorage.setItem("folded", JSON.stringify(folded)); } catch (err) {}
+  renderBoard();
+}
+const foldable = id => id in folded;
+// foldHead is the head of a state that folds: a tap opens or closes it.
+const foldHead = (id, n) => `<div class="col-head fold" role="button" tabindex="0" data-fold="${id}" aria-expanded="${!folded[id]}">` +
+  `<span class="dot"></span><h2>${stateName(id)}</h2><span class="n">${n}</span><span class="chev">${folded[id] ? "▸" : "▾"}</span></div>`;
 let sortBy = "state";
 const PALETTES = ["terminal", "bright", "nord", "k9s"];
 // palette is the theme picked in the menu, kept by this browser; empty follows the config's theme.
@@ -695,13 +716,18 @@ function tree(list) {
 }
 
 function listHtml() {
-  const rows = tree(sorted(tasks)).map(({ t, branch, through, kids: drives, top }) => {
+  // The rows of a folded state give way to one row with its count, at the bottom, which opens it.
+  const folds = STATES.filter(s => foldable(s.id)).map(s => {
+    const n = tasks.filter(t => t.state === s.id).length;
+    return n ? `<tr class="fold s-${s.id}"><td colspan="12">${foldHead(s.id, n)}</td></tr>` : "";
+  }).join("");
+  const rows = tree(sorted(tasks.filter(t => !folded[t.state]))).map(({ t, branch, through, kids: drives, top }) => {
     const kids = t.agents.map((k, i, all) =>
       `<tr class="child s-${k.state}"${litAttrs(t)} data-id="${t.id}"><td>${branchHtml(through, top)}</td><td><span class="st"><span class="dot"></span>${stateName(k.state)}</span></td><td></td><td></td><td>${k.persona ? `<span class="tag persona">${esc(k.persona)}</span>` : ""}</td><td>${human(k.age)}</td><td></td><td></td><td>${tokensHtml(k.tokens)}</td><td></td><td>${i === all.length - 1 ? "└─" : "├─"} ${esc(k.name)}</td><td class="lastcol">${esc(k.desc)}</td></tr>`).join("");
     const last = t.state === "needs" && t.ask ? t.ask : t.last;
     return `<tr class="s-${t.state}"${litAttrs(t)} data-id="${t.id}" tabindex="0"><td>${branchHtml(branch, top)}${t.short}${drivesHtml(drives, top)}</td><td><span class="st"><span class="dot"></span>${esc(t.state_name)}</span></td><td>${whereHtml(t)}</td><td>${repoHtml(t)}</td><td>${tagsHtml(t)}</td><td>${human(t.age)}</td><td>${human(t.idle)}</td><td>${ctxHtml(t.context)}</td><td>${tokensHtml(t.tokens)}</td><td>${costHtml(t)}</td><td class="task">${esc(t.title)}${closed(t) ? ` <span class="chip closed">closed</span>` : ""}</td><td class="lastcol">${esc(last)}</td></tr>${kids}`;
   }).join("");
-  return `<table><thead><tr><th>Task</th><th>State</th><th>Where</th><th>Repo</th><th>Tags</th><th>Age</th><th>Idle</th><th>Context</th><th>Tokens</th><th>Cost</th><th>Title</th><th>Last</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<table><thead><tr><th>Task</th><th>State</th><th>Where</th><th>Repo</th><th>Tags</th><th>Age</th><th>Idle</th><th>Context</th><th>Tokens</th><th>Cost</th><th>Title</th><th>Last</th></tr></thead><tbody>${rows}${folds}</tbody></table>`;
 }
 
 function renderBoard() {
@@ -722,13 +748,16 @@ function renderBoard() {
   }
   const list = view === "list" && !narrow.matches;
   el.className = list ? "list" : "board";
+  el.style.gridTemplateColumns = "";
   if (list) { el.innerHTML = listHtml(); return; }
+  // A folded column stays a drop target, narrower.
+  el.style.gridTemplateColumns = STATES.map(s => folded[s.id] ? "minmax(140px, .5fr)" : "minmax(200px, 1fr)").join(" ");
   el.innerHTML = STATES.map(s => {
     const list = (sortBy === "state" ? pinFirst(tasks) : sorted(tasks)).filter(t => t.state === s.id);
-    return `<section class="col s-${s.id}" data-state="${s.id}">
-      <div class="col-head"><span class="dot"></span><h2>${s.name}</h2><span class="n">${list.length}</span></div>
-      <div class="cards">${list.map(cardHtml).join("") || `<div class="empty">Nothing here</div>`}</div>
-    </section>`;
+    const head = foldable(s.id) ? foldHead(s.id, list.length)
+      : `<div class="col-head"><span class="dot"></span><h2>${s.name}</h2><span class="n">${list.length}</span></div>`;
+    const cards = folded[s.id] ? "" : `<div class="cards">${list.map(cardHtml).join("") || `<div class="empty">Nothing here</div>`}</div>`;
+    return `<section class="col s-${s.id}${folded[s.id] ? " folded" : ""}${list.length ? "" : " nil"}" data-state="${s.id}">${head}${cards}</section>`;
   }).join("");
 }
 
@@ -1017,6 +1046,8 @@ document.addEventListener("click", e => {
   if (opt) { pickOption(+opt.dataset.q, +opt.dataset.o); return; }
   if (t.id === "qsend") { sendAnswers(); return; }
   if (t.id === "qterm") { const box = $("#termbox"); if (box) { box.open = termOpen = true; box.scrollIntoView({ block: "nearest" }); } return; }
+  const fold = t.closest("[data-fold]");
+  if (fold) { toggleFold(fold.dataset.fold); return; }
   const card = t.closest(".card, tr[data-id]");
   if (card) { openDrawer(card.dataset.id); return; }
   if (t.id === "newbtn") { $("#newpanel").hidden = !$("#newpanel").hidden; if (!$("#newpanel").hidden) $("#new-prompt").focus(); return; }
@@ -1070,6 +1101,13 @@ document.addEventListener("keydown", e => {
   }
   if (e.key === "Escape") { if (openId) closeDrawer(); else $("#newpanel").hidden = true; }
   if (e.key === "Enter" && e.target.matches && e.target.matches(".card, tr[data-id]")) openDrawer(e.target.dataset.id);
+  if ((e.key === "Enter" || e.key === " ") && e.target.dataset && e.target.dataset.fold) {
+    e.preventDefault();
+    const state = e.target.dataset.fold;
+    toggleFold(state);
+    const again = document.querySelector(`[data-fold="${state}"]`);
+    if (again) again.focus();
+  }
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && e.target.id === "msg") $("#reply").requestSubmit();
 });
 document.addEventListener("submit", e => {
