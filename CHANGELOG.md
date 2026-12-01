@@ -13,6 +13,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 ### Changed
 
 - a task whose change has shipped moves to Done without the review queue open: the daemon looks at the tasks in Review every 45 seconds, and still asks `gh` or `glab` at most every 2 minutes, only while the pull request is open
+- the web board folds `Parked` and `Done` to their name and count, in its columns, its list and on a phone: a tap opens one, and that browser keeps it open
 - a task left in `Needs me` moves to `Parked` once its last session ends, its question kept as its last line: it used to stay there for good, marked closed; `s` or a reply resumes it as before. One you moved there yourself, or the run of a schedule, stays
 - the task a `/clear` opens shows on no board, nor in `hc ls`, until its first prompt names it, and goes if its session ends before: each `/clear` used to leave a `Cleared session` card in `Backlog` for good
 
