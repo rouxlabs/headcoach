@@ -275,6 +275,12 @@ func TestPrivateServerBindsTheSwitcher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// tmux 3.8 pads the columns of each line.
+	lines := strings.Split(keys, "\n")
+	for i, l := range lines {
+		lines[i] = strings.Join(strings.Fields(l), " ")
+	}
+	keys = strings.Join(lines, "\n")
 	if !strings.Contains(keys, "bind-key -T root C-] ") {
 		t.Errorf("Ctrl-] does not leave: %s", keys)
 	}
