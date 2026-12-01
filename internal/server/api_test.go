@@ -346,6 +346,29 @@ func TestHookNamesTheWindowOnce(t *testing.T) {
 	eq(t, f.tmux.renamed, []string{"%9|0a1b2c3d-PROJ-42", "%9|1b2c3d4e-cleared-session", "%9|1b2c3d4e-write-the-docs"})
 }
 
+// The task a /clear opens shows on no board until its first prompt, and goes when its session ends first.
+func TestABlankTaskIsLeftOutOfTheBoard(t *testing.T) {
+	f := newFixture(t)
+	f.tmux.known["%9"] = true
+	f.hook("UserPromptSubmit", "s1", obj{"prompt": "first"}, "X-Tmux-Pane", "%9")
+	f.hook("SessionStart", "s2", obj{"source": "clear"}, "X-Tmux-Pane", "%9")
+	ids := func() []string {
+		out := []string{}
+		for _, t := range f.ok(f.get("/api/tasks")).data["tasks"].([]any) {
+			out = append(out, t.(map[string]any)["id"].(string))
+		}
+		return out
+	}
+	eq(t, ids(), []string{"s1"})
+	eq(t, f.ok(f.get("/api/tasks/s2")).data["title"], "Cleared session") // there, for whoever names it
+	f.hook("UserPromptSubmit", "s2", obj{"prompt": "second"}, "X-Tmux-Pane", "%9")
+	eq(t, ids(), []string{"s2", "s1"})
+
+	f.hook("SessionStart", "s3", obj{"source": "clear"}, "X-Tmux-Pane", "%9")
+	f.hook("SessionEnd", "s3", obj{"reason": "prompt_input_exit"}, "X-Tmux-Pane", "%9")
+	f.wantError(f.get("/api/tasks/s3"), 404)
+}
+
 func TestReply(t *testing.T) {
 	f := newFixture(t)
 	id := f.live()

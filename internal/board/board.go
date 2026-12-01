@@ -13,7 +13,8 @@
 //	                         review    when a plan waits for a go or the checkout holds a change not shipped,
 //	                         else done
 //	SessionEnd            -> review    when the session closes mid-run,
-//	                         parked    when the task waited on you in needs, unless you moved it there
+//	                         parked    when the task waited on you in needs, unless you moved it there,
+//	                         deleted   when a /clear opened the task and it never got a prompt
 //	SubagentStart / Stop  -> child rows under the task
 //	background_tasks      -> child rows for background commands and monitors, on any event that lists them
 //
@@ -202,6 +203,10 @@ func replaces(p Payload) bool {
 
 // fresh tells whether a task is the one a /clear opened, still waiting for its first prompt.
 func fresh(t *store.Task) bool { return t.Source == "session" && t.Prompt == "" }
+
+// Blank tells whether a task is the one a /clear opened, with nothing in it yet: no prompt, no name of its
+// own. The boards leave it out, and it goes once its session ends.
+func Blank(t *store.Task) bool { return fresh(t) && t.Title == Cleared && t.State == "backlog" }
 
 // personaOf is the persona a skill stands for: its name without the plugin prefix, when it matches the pattern.
 func (b *Board) personaOf(skill string) string {
@@ -857,18 +862,19 @@ func (b *Board) lastMove(taskID string) (string, error) {
 }
 
 // CloseSession marks a session as ended. Once no other session of its task is alive, a running task moves
-// to review, and one that waits on you in needs is parked, see endSession.
+// to review, one that waits on you in needs is parked, and a blank one goes, see endSession.
 func (b *Board) CloseSession(sessionID string) error { return b.endSession(sessionID, true) }
 
 // EndSession marks a session as ended after its terminal was closed on purpose, by a park, an adopt or a
-// timer: a running task still moves to review, but the task is not parked.
+// timer: a running task still moves to review, but nothing else happens to the task.
 func (b *Board) EndSession(sessionID string) error { return b.endSession(sessionID, false) }
 
 // endSession marks a session as ended. Once no other session of its task is alive, a running task moves
-// to review. With park, a task that waits on you in needs is parked, its question kept as its
-// last line, and s or a reply resumes it as before. Not one you moved there, nor the run of a schedule:
-// the next run retires it.
-func (b *Board) endSession(sessionID string, park bool) error {
+// to review. With settle, the session is gone for good and so is what it left behind: a task that waits on
+// you in needs is parked, its question kept as its last line, and s or a reply resumes it as before; not
+// one you moved there, nor the run of a schedule, which the next run retires. One in review stays: the
+// review queue still lists its work until it ships. A blank task is deleted.
+func (b *Board) endSession(sessionID string, settle bool) error {
 	now := store.Now()
 	sess, err := b.st.Session(sessionID)
 	if err != nil || sess == nil {
@@ -887,8 +893,10 @@ func (b *Board) endSession(sessionID string, park bool) error {
 		return err
 	}
 	// A terminal closed on purpose may still deliver its SessionEnd, see EndSession: it parks nothing.
-	parks := park && sess.Live && task.State == "needs" && task.Source != "schedule"
-	if task.State != "running" && !parks {
+	settle = settle && sess.Live
+	parks := settle && task.State == "needs" && task.Source != "schedule"
+	blank := settle && Blank(task)
+	if task.State != "running" && !parks && !blank {
 		return nil
 	}
 	var other int
@@ -897,6 +905,10 @@ func (b *Board) endSession(sessionID string, park bool) error {
 	).Scan(&other)
 	if err != nil || other > 0 {
 		return err
+	}
+	if blank {
+		_ = os.Remove(b.cfg.HandoffPath(task.ID)) // there may be none
+		return b.st.DeleteTask(task.ID)
 	}
 	if task.State == "running" {
 		_, err = b.st.SetState(task.ID, "review", "hook", store.Fields{"last": "Session closed"})

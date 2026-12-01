@@ -1127,6 +1127,10 @@ func (s *Server) listTasks(r *http.Request) (any, error) {
 	}
 	out := api.Tasks{Tasks: []api.Task{}, Version: version.Version}
 	for i := range tasks {
+		// A /clear opens a task for what comes next, which shows once its first prompt names it.
+		if board.Blank(&tasks[i]) {
+			continue
+		}
 		view, err := s.view(&tasks[i], false)
 		if err != nil {
 			return nil, err
