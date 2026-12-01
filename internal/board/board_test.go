@@ -685,6 +685,68 @@ func TestSessionEndLeavesOtherStatesAlone(t *testing.T) {
 	}
 }
 
+func TestSessionEndParksATaskThatWaitsOnYou(t *testing.T) {
+	f := newFixture(t)
+	f.on("UserPromptSubmit", P{"prompt": "x"})
+	f.on("Stop", P{"last_assistant_message": "Ship it?"})
+	f.on("SessionEnd", P{"reason": "exit"})
+	task := f.task("s1")
+	// The question stays, as its last line: nothing is left to answer it, s or a reply resumes it.
+	eq(t, []string{task.State, task.Last, task.Ask}, []string{"parked", "Ship it?", ""})
+	eq(t, f.history("s1"), []string{"running hook", "needs hook", "parked board"})
+
+	// Work that waits in Review is not shipped yet: the review queue keeps it.
+	f.from("s2", Origin{}, "UserPromptSubmit", P{"prompt": "y"})
+	if _, err := f.st.SetState("s2", "review", "hook", store.Fields{"last": "Pushed"}); err != nil {
+		t.Fatal(err)
+	}
+	f.from("s2", Origin{}, "SessionEnd", nil)
+	eq(t, []any{f.task("s2").State, f.task("s2").Last, f.session("s2").Live}, []any{"review", "Pushed", false})
+}
+
+func TestSessionEndParksNoTaskSomethingElseHolds(t *testing.T) {
+	f := newFixture(t)
+	waiting := func(session string) {
+		f.from(session, Origin{}, "UserPromptSubmit", P{"prompt": "x"})
+		f.from(session, Origin{}, "Stop", P{"last_assistant_message": "Ship it?"})
+	}
+	// Another live session of the task can still answer it.
+	waiting("s1")
+	f.from("s2", Origin{TaskHint: "s1"}, "UserPromptSubmit", P{"prompt": "y"})
+	f.from("s2", Origin{}, "Stop", P{"last_assistant_message": "Ship it?"})
+	f.from("s1", Origin{}, "SessionEnd", nil)
+	eq(t, f.task("s1").State, "needs")
+	f.from("s2", Origin{}, "SessionEnd", nil)
+	eq(t, f.task("s1").State, "parked")
+
+	// A /clear goes on in a new session, which decides.
+	waiting("s3")
+	f.from("s3", Origin{}, "SessionEnd", P{"reason": "clear"})
+	eq(t, f.task("s3").State, "needs")
+
+	// The run of a schedule waits for the next run to retire it.
+	waiting("s4")
+	f.st.Exec("UPDATE tasks SET source = 'schedule' WHERE id = 's4'")
+	f.from("s4", Origin{}, "SessionEnd", nil)
+	eq(t, f.task("s4").State, "needs")
+
+	// A terminal closed on purpose parks nothing, nor does the SessionEnd it still delivers.
+	waiting("s5")
+	if err := f.b.EndSession("s5"); err != nil {
+		t.Fatal(err)
+	}
+	f.from("s5", Origin{}, "SessionEnd", nil)
+	eq(t, []any{f.task("s5").State, f.session("s5").Live}, []any{"needs", false})
+
+	// A move by another task counts as one by hand.
+	f.from("s6", Origin{}, "UserPromptSubmit", P{"prompt": "x"})
+	if _, err := f.st.SetState("s6", "needs", store.ByTask("s1"), nil); err != nil {
+		t.Fatal(err)
+	}
+	f.from("s6", Origin{}, "SessionEnd", nil)
+	eq(t, f.task("s6").State, "needs")
+}
+
 func TestSessionEndOfAnUnknownSession(t *testing.T) {
 	f := newFixture(t)
 	eq(t, f.from("ghost", Origin{}, "SessionEnd", nil), "")

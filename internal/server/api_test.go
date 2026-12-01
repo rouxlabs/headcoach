@@ -772,6 +772,32 @@ func TestHookEndpoint(t *testing.T) {
 
 // --- parking -------------------------------------------------------------------------
 
+func TestATaskLeftWaitingWithNoSessionIsParked(t *testing.T) {
+	f := newFixture(t)
+	id := f.live()
+	f.hook("Stop", "s1", obj{"last_assistant_message": "Ship it?"})
+	// The pane dies without a SessionEnd: the next look at tmux parks the task, its question kept.
+	delete(f.tmux.known, "%1")
+	f.tmux.known["%9"] = true // your tmux still answers
+	f.srv.lastReconcile = 0
+	out := f.ok(f.get("/api/tasks"))
+	task := out.data["tasks"].([]any)[0].(map[string]any)
+	eq(t, []any{task["state"], task["last"], task["live"]}, []any{"parked", "Ship it?", false})
+	// A reply resumes it, as it does any closed task.
+	out = f.ok(f.post("/api/tasks/"+id+"/reply", obj{"text": "yes"}))
+	eq(t, []any{out.data["state"], out.data["live"]}, []any{"running", true})
+	eq(t, shellWords(t, f.tmux.windows[0].Command), []string{"claude-personal", "--resume", "s1", "--", "yes"})
+}
+
+// Parking by hand, or moving a session to the board's tmux, ends it on purpose: no move by the board in between.
+func TestParkingAWaitingTaskIsYours(t *testing.T) {
+	f := newPrivate(t)
+	id := f.live()
+	f.hook("Stop", "s1", obj{"last_assistant_message": "Ship it?"})
+	f.ok(f.patch("/api/tasks/"+id, obj{"state": "parked"}))
+	eq(t, f.history(id), []string{"running hook", "needs hook", "parked you"})
+}
+
 func TestParkingClosesThePaneAndStartResumesIt(t *testing.T) {
 	f := newFixture(t)
 	id := f.live()

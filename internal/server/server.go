@@ -579,7 +579,7 @@ func (s *Server) reconcile() error {
 		if strings.Contains(shown, "trust this folder") || strings.Contains(shown, "trust the files") {
 			question = "Waiting at the folder trust prompt."
 		}
-		_, err = s.st.SetState(stuck[i].ID, "needs", "board", store.Fields{"ask": question, "ask_kind": "dialog"})
+		_, err = s.st.SetState(stuck[i].ID, "needs", board.ByBoard, store.Fields{"ask": question, "ask_kind": "dialog"})
 		if err != nil {
 			return err
 		}
@@ -965,7 +965,7 @@ func (s *Server) closeSessions(taskID string) error {
 	}
 	for i := range sessions {
 		if sessions[i].Live {
-			if err := s.board.CloseSession(sessions[i].SessionID); err != nil {
+			if err := s.board.EndSession(sessions[i].SessionID); err != nil {
 				return err
 			}
 		}
