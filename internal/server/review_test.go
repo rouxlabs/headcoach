@@ -257,6 +257,44 @@ func TestReviewQueueMergedPullRequestTheTaskOpened(t *testing.T) {
 	eq(t, f.history("s1"), []string{"running hook", "review hook", "done delivered"})
 }
 
+// The daemon finds a merged pull request without the queue open, for a task in Review, its session ended or
+// not, and asks the forge no more often than the queue does.
+func TestShipCheckWithoutTheQueue(t *testing.T) {
+	f := newFixture(t)
+	work := f.checkout()
+	asked := 0
+	f.srv.PRState = func(url string) review.PR { asked++; return f.prs[url] }
+	opened := func(sid, pr string) {
+		path := f.write(sid+".jsonl", "")
+		f.hook("UserPromptSubmit", sid, obj{"prompt": "feature", "cwd": work, "transcript_path": path}, "X-Tmux-Pane", "%"+sid)
+		appendTo(t, path, line(t, obj{"type": "assistant", "message": obj{"content": []obj{
+			{"type": "tool_use", "id": "g1", "name": "Bash", "input": obj{"command": "gh pr create --fill"}}}}})+
+			line(t, obj{"type": "user", "message": obj{"content": []obj{
+				{"type": "tool_result", "tool_use_id": "g1", "content": pr + "\n"}}}}))
+		f.st.SetState(sid, "review", "hook", nil)
+	}
+	opened("s1", "https://github.com/o/r/pull/3")
+	opened("s2", "https://github.com/o/r/pull/4")
+	f.hook("SessionEnd", "s2", nil, "X-Tmux-Pane", "%s2")
+	eq(t, f.session("s2").Live, false)
+	opened("s3", "https://github.com/o/r/pull/5")
+	f.st.SetState("s3", "parked", "you", nil) // parked by you: off the queue
+
+	if err := f.srv.ShipCheck(); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, []string{f.task("s1").State, f.task("s2").State, f.task("s3").State}, []string{"review", "review", "parked"})
+	eq(t, asked, 2)
+	f.prs["https://github.com/o/r/pull/3"] = review.PR{State: "merged"}
+	f.prs["https://github.com/o/r/pull/4"] = review.PR{State: "merged"}
+	f.prs["https://github.com/o/r/pull/5"] = review.PR{State: "merged"}
+	if err := f.srv.ShipCheck(); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, []string{f.task("s1").State, f.task("s2").State, f.task("s3").State}, []string{"done", "done", "parked"})
+	eq(t, f.history("s2"), []string{"running hook", "review hook", "done delivered"})
+}
+
 func TestReviewMetrics(t *testing.T) {
 	f := newFixture(t)
 	now := float64(2_000_000_000)
