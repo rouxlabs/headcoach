@@ -45,7 +45,7 @@ func TestParent(t *testing.T) {
 	}
 	lone := f.newTask(obj{"title": "lone"}).str("id")
 	out = f.ok(f.do("DELETE", "/api/tasks/"+boss, nil))
-	eq(t, out.data, map[string]any{"deleted": boss, "children": []any{kid, other}})
+	eq(t, out.data, map[string]any{"deleted": boss, "children": []any{kid, other}, "ended": []any{}})
 	eq(t, f.count("tasks"), 1)
 	if f.task(lone) == nil {
 		t.Error("a task under no one went too")

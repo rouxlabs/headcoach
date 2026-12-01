@@ -1088,3 +1088,13 @@ func TestServeClosesTheStateToOthers(t *testing.T) {
 		}
 	}
 }
+
+func TestRmKill(t *testing.T) {
+	f := newFixture(t)
+	f.ok("new", "-s", "-C", f.tmp, "first")
+	tasks, _ := f.st.Tasks("ORDER BY created_at")
+	first := tasks[0].ID[:8]
+	if out := f.ok("rm", "--kill", first); out != "deleted "+first+", 1 session ended\n" || f.tmux.panes["%100"] {
+		t.Errorf("rm --kill printed %q, panes %v", out, f.tmux.panes)
+	}
+}

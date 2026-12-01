@@ -215,6 +215,7 @@ type model struct {
 	noteText   string
 	confirm    func() tea.Cmd // set when the note is a y/n question: what y does
 	deny       func() tea.Cmd // what n does, when it does more than close the note
+	kill       func() tea.Cmd // what k does, when the question offers it: a delete that ends the session too
 	noteSends  bool           // y starts a request of a new-item flow, counted in sending
 	batchKey   string         // the key of select mode the question is for, x, m, p or h; empty for others
 	batchState string         // the state m moves the ticked tasks to
@@ -835,7 +836,7 @@ func (m *model) note(title, text string, confirm func() tea.Cmd) {
 	if m.view != viewNote {
 		m.noteBack = m.view
 	}
-	m.view, m.noteTitle, m.noteText, m.confirm, m.deny, m.noteSends = viewNote, title, text, confirm, nil, false
+	m.view, m.noteTitle, m.noteText, m.confirm, m.deny, m.kill, m.noteSends = viewNote, title, text, confirm, nil, nil, false
 	m.batchKey = ""
 }
 
@@ -1161,13 +1162,15 @@ func (m model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case viewNote:
-		confirm, deny := m.confirm, m.deny
-		if confirm != nil && key != "y" && key != "n" && key != "esc" && key != "q" {
+		confirm, deny, kill := m.confirm, m.deny, m.kill
+		if confirm != nil && key != "y" && key != "n" && key != "esc" && key != "q" && (kill == nil || key != "k") {
 			return m, nil // a y/n question waits for an answer
 		}
 		batch := m.batchKey
-		m.view, m.confirm, m.deny, m.batchKey = m.noteBack, nil, nil, ""
+		m.view, m.confirm, m.deny, m.kill, m.batchKey = m.noteBack, nil, nil, nil, ""
 		switch {
+		case kill != nil && key == "k":
+			return m, kill()
 		case batch != "" && key == "y":
 			_, _, cmd := m.planBatch(batch, m.batchState)
 			if cmd != nil { // the ticks are spent, else they stay for another try
@@ -1608,13 +1611,33 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 		}
 	case "x":
 		id, question := t.ID, "Delete "+t.Short+" "+board.Clip(t.Title, 50)
-		if n := len(m.under(t.ID)); n > 0 {
+		under := m.under(t.ID)
+		if n := len(under); n > 0 {
 			question += " with " + format.Counted(n, "task") + " under it"
 		}
-		m.note("Delete", question+"?  y / n", func() tea.Cmd {
-			c := m.client
-			return func() tea.Msg { return doneMsg{err: c.Call("DELETE", "/api/tasks/"+id, nil, nil)} }
-		})
+		// Only a session of the board's own tmux can be ended with it: one in yours or in Herdr is yours.
+		running := 0
+		for i := range m.tasks {
+			if (m.tasks[i].ID == id || slices.Contains(under, m.tasks[i].ID)) && m.tasks[i].Tmux == "hc" {
+				running++
+			}
+		}
+		del := func(path string) func() tea.Cmd {
+			return func() tea.Cmd {
+				c := m.client
+				return func() tea.Msg { return doneMsg{err: c.Call("DELETE", path, nil, nil)} }
+			}
+		}
+		if running == 0 {
+			m.note("Delete", question+"?  y / n", del("/api/tasks/"+id))
+			break
+		}
+		sessions := "its session"
+		if running > 1 {
+			sessions = "their " + format.Counted(running, "session")
+		}
+		m.note("Delete", question+"?  y / n, or k to end "+sessions+" in the board's tmux too", del("/api/tasks/"+id))
+		m.kill = del("/api/tasks/" + id + "?kill=1")
 	case "X":
 		// No question: the task stays for a while, and X again keeps it.
 		if t.DeleteLeft > 0 {

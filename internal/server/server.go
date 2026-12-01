@@ -1402,11 +1402,55 @@ func (s *Server) deleteTask(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	ended := []string{}
+	if kill := r.URL.Query().Get("kill"); kill == "1" || kill == "true" {
+		from, err := s.caller(r)
+		if err != nil {
+			return nil, err
+		}
+		if from.kind != board.FromYou {
+			drives, err := s.drives(from.task, task)
+			if err != nil {
+				return nil, err
+			}
+			if !drives {
+				return nil, fail(403, "A session ends only the sessions of the tasks it drives: ask your user to run hc rm --kill")
+			}
+		}
+		under, err := s.st.Descendants(task.ID)
+		if err != nil {
+			return nil, err
+		}
+		if ended, err = s.endPrivate(append([]string{task.ID}, under...)); err != nil {
+			return nil, err
+		}
+	}
 	children, err := s.removeTask(task.ID)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"deleted": task.ID, "children": children}, nil
+	return map[string]any{"deleted": task.ID, "children": children, "ended": ended}, nil
+}
+
+// endPrivate ends the live sessions of some tasks that run in the board's own tmux, and returns the ids
+// of the tasks it ended one for. One in your tmux or in Herdr is yours: it stays.
+func (s *Server) endPrivate(ids []string) ([]string, error) {
+	ended := []string{}
+	for _, id := range ids {
+		sess, err := s.liveSession(id)
+		if err != nil {
+			return nil, err
+		}
+		if !s.private(sess) {
+			continue
+		}
+		s.tmux.KillPane(sess.Pane, sess.Socket)
+		if err := s.closeSessions(id); err != nil {
+			return nil, err
+		}
+		ended = append(ended, id)
+	}
+	return ended, nil
 }
 
 // removeTask deletes a task with the tasks under it at any depth, and their handoffs with them. It
