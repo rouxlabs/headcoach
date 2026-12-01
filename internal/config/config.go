@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -46,6 +47,8 @@ type Config struct {
 	Theme string
 	// Workdir is the folder a bare name given to `hc new --dir` resolves under.
 	Workdir string
+	// DoneHideAfter is how long a task stays in sight in Done before the board hides it. Zero: never.
+	DoneHideAfter time.Duration
 }
 
 func xdg(env, fallback string) string {
@@ -90,6 +93,7 @@ func Default() *Config {
 		PersonaPattern: "(^|[-_])(developer|reviewer|architect|researcher|planner|tester)($|[-_])",
 		TestPattern:    DefaultTestPattern,
 		Theme:          "terminal",
+		DoneHideAfter:  12 * time.Hour,
 	}
 }
 
@@ -112,6 +116,7 @@ type file struct {
 	TestPattern    *string           `toml:"test_pattern"`
 	Theme          *string           `toml:"theme"`
 	Workdir        *string           `toml:"workdir"`
+	DoneHideAfter  any               `toml:"done_hide_after"`
 }
 
 // Load reads the config file at path, or at Path() when path is empty. A missing file is not an error.
@@ -158,6 +163,9 @@ func Load(path string) (*Config, error) {
 		if raw.Workdir != nil {
 			cfg.Workdir = ExpandUser(*raw.Workdir)
 		}
+		if cfg.DoneHideAfter, err = duration("done_hide_after", raw.DoneHideAfter, cfg.DoneHideAfter); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
 	}
 	if theme := os.Getenv("HC_THEME"); theme != "" {
 		cfg.Theme = theme
@@ -188,6 +196,23 @@ func number(key string, value any, fallback int) (int, error) {
 		}
 	}
 	return 0, fmt.Errorf("%s must be a number", key)
+}
+
+// duration reads a key written as a duration such as "12h" or "90m", or as 0 for none.
+func duration(key string, value any, fallback time.Duration) (time.Duration, error) {
+	switch v := value.(type) {
+	case nil:
+		return fallback, nil
+	case int64:
+		if v == 0 {
+			return 0, nil
+		}
+	case string:
+		if d, err := time.ParseDuration(strings.TrimSpace(v)); err == nil && d >= 0 {
+			return d, nil
+		}
+	}
+	return 0, fmt.Errorf("%s must be a duration such as \"12h\", or 0", key)
 }
 
 func set[T any](target *T, value *T) {

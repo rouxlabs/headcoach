@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     master_at  REAL NOT NULL DEFAULT 0,
     delete_at  REAL NOT NULL DEFAULT 0,
     seen_at    REAL NOT NULL DEFAULT 0,
+    shown_at   REAL NOT NULL DEFAULT 0,
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
@@ -344,6 +345,7 @@ func Open(path string) (*Store, error) {
 		{"tasks", "delete_at", "REAL NOT NULL DEFAULT 0"},
 		{"tasks", "seen_at", "REAL NOT NULL DEFAULT 0"},
 		{"tasks", "questions", "TEXT NOT NULL DEFAULT ''"},
+		{"tasks", "shown_at", "REAL NOT NULL DEFAULT 0"},
 		{"schedules", "timer", "INTEGER NOT NULL DEFAULT 0"},
 		{"schedules", "model", "TEXT NOT NULL DEFAULT ''"},
 		{"schedules", "effort", "TEXT NOT NULL DEFAULT ''"},
@@ -580,10 +582,26 @@ func (s *Store) SetState(id, state, by string, fields Fields) (bool, error) {
 }
 
 // HideTask hides a done task from the board, or shows it again. It leaves updated_at alone:
-// hiding a task is not activity of its own.
+// hiding a task is not activity of its own. A task you show again stays in sight, see HideDone.
 func (s *Store) HideTask(id string, hidden bool) error {
-	_, err := s.Exec("UPDATE tasks SET hidden = ? WHERE id = ?", hidden, id)
+	if hidden {
+		_, err := s.Exec("UPDATE tasks SET hidden = 1 WHERE id = ?", id)
+		return err
+	}
+	_, err := s.Exec("UPDATE tasks SET hidden = 0, shown_at = ? WHERE id = ?", Now(), id)
 	return err
+}
+
+// HideDone hides the tasks that moved to Done before a time, and returns how many: not one pinned, nor
+// one you showed again since.
+func (s *Store) HideDone(before float64) (int64, error) {
+	const doneAt = "(SELECT max(at) FROM history WHERE task_id = tasks.id AND state = 'done')"
+	res, err := s.Exec("UPDATE tasks SET hidden = 1 WHERE state = 'done' AND hidden = 0 AND pinned_at = 0"+
+		" AND "+doneAt+" < ? AND shown_at < "+doneAt, before)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // PinTask pins a task to the top of the board, or unpins it. A task pinned already keeps its place

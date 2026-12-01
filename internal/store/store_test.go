@@ -250,6 +250,39 @@ func TestPinTask(t *testing.T) {
 	}
 }
 
+func TestHideDone(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, id := range []string{"old00001", "recent01", "pinned01", "shown001", "running1"} {
+		if _, err := st.CreateTask(Task{ID: id, Title: id, State: "done"}, "hook"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Exec("UPDATE history SET at = 100 WHERE task_id != 'recent01'")
+	st.PinTask("pinned01", true)
+	st.HideTask("shown001", false) // shown again by you, after it went to Done
+	st.SetState("running1", "running", "hook", nil)
+	n, err := st.HideDone(1000)
+	if err != nil || n != 1 {
+		t.Errorf("hid %d: %v", n, err)
+	}
+	for id, want := range map[string]bool{"old00001": true, "recent01": false, "pinned01": false, "shown001": false, "running1": false} {
+		if task, _ := st.Task(id); task.Hidden != want {
+			t.Errorf("%s hidden = %v", id, task.Hidden)
+		}
+	}
+	// Back in Done, it hides again once it has been there long enough.
+	st.SetState("shown001", "running", "hook", nil)
+	st.SetState("shown001", "done", "hook", nil)
+	st.HideDone(Now() + 1)
+	if task, _ := st.Task("shown001"); !task.Hidden {
+		t.Error("a task done again stays in sight")
+	}
+}
+
 func TestSeeTask(t *testing.T) {
 	st, err := Open(":memory:")
 	if err != nil {

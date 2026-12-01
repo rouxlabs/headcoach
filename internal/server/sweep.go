@@ -25,8 +25,8 @@ const (
 	pidFilesFresh = 7 * 24 * time.Hour
 )
 
-// RunSweep closes the sessions whose process is gone, until stop is closed: once right away, then every
-// sweepEvery. A board needs no client open for it.
+// RunSweep tidies the board until stop is closed: once right away, then every sweepEvery. It closes the
+// sessions whose process is gone and hides what stayed long enough in Done. A board needs no client open for it.
 func (s *Server) RunSweep(stop <-chan struct{}) {
 	tick := time.NewTicker(sweepEvery)
 	defer tick.Stop()
@@ -44,19 +44,26 @@ func (s *Server) RunSweep(stop <-chan struct{}) {
 
 // Sweep closes the sessions that ended without a SessionEnd: killed, crashed, or a probe that never ran,
 // with what closing them does to their task, and parks the tasks left waiting on you by sessions that
-// ended unseen. Then it deletes the blank tasks no session holds any more.
+// ended unseen. Then it hides the tasks in Done for longer than done_hide_after, and deletes the blank
+// tasks no session holds any more.
 func (s *Server) Sweep(now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	at := float64(now.UnixNano()) / 1e9
 	s.lastReconcile = 0
 	if err := s.reconcile(); err != nil {
 		return err
 	}
-	if err := s.sweepSessions(float64(now.UnixNano()) / 1e9); err != nil {
+	if err := s.sweepSessions(at); err != nil {
 		return err
 	}
 	if err := s.board.ParkLeftovers(); err != nil {
 		return err
+	}
+	if s.cfg.DoneHideAfter > 0 {
+		if _, err := s.st.HideDone(at - s.cfg.DoneHideAfter.Seconds()); err != nil {
+			return err
+		}
 	}
 	blank, err := s.st.Tasks("WHERE source = 'session' AND state = 'backlog' AND prompt = '' AND title = ?"+
 		" AND id NOT IN (SELECT task_id FROM sessions WHERE live = 1 AND task_id IS NOT NULL)", board.Cleared)
