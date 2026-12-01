@@ -116,6 +116,15 @@ type Task struct {
 	*Detail
 }
 
+// Orphan is a pane of the board's own tmux that holds no task's session, with what the board knows of the
+// session it last held: nothing when it never knew one.
+type Orphan struct {
+	Pane      string `json:"pane"`
+	SessionID string `json:"session_id"`
+	Cwd       string `json:"cwd"`
+	Age       int    `json:"age"` // seconds since that session started
+}
+
 // Tasks is the answer of GET /api/tasks.
 type Tasks struct {
 	Tasks  []Task         `json:"tasks"`
