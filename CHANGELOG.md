@@ -4,6 +4,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Changed
+
+- a task left in `Needs me` moves to `Parked` once its last session ends, its question kept as its last line: it used to stay there for good, marked closed; `s` or a reply resumes it as before. One you moved there yourself, or the run of a schedule, stays
+
 ## [1.4.0] - 2026-11-30
 
 Only you reach your board now. Another account on the computer, another website or a proxy to the port needs a pairing, and a session can no longer act on a task it does not drive: its keys, slash commands and resets go only to the tasks under it. Nothing to do after `hc update`; a browser the board cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`. The board's files are readable by you only, and agents' text can no longer rewrite your terminal.

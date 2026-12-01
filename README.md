@@ -25,6 +25,7 @@ The same board in the browser:
 - a turn that ends on a question, or on an ask such as `Reply "go"` outside a plan, goes to `Needs me`
 - a turn that leaves a plan waiting for your go, or a change not committed, pushed or merged yet, goes to `Review`
 - any other finished turn goes to `Done`; an open board lights the task up green for a few seconds, then greys it
+- a task left in `Needs me` moves to `Parked` once its last session ends, its question kept as its last line; `s` or a reply resumes it; one you moved there yourself, or the run of a schedule, stays; a task in `Review` stays there
 - each task shows its context window, its tokens and its cost at API prices
 - sub-agents and background commands show up under their task
 - a task can drive other tasks: they show up under it, see [Coordinators](#coordinators)
