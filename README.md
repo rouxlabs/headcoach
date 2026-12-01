@@ -20,6 +20,7 @@ The same board in the browser:
 
 - every Claude Code session becomes a task on the board the moment you send its first prompt
 - a `/clear` you type closes the task as `Done` and starts a new one in `Backlog`, named by its first prompt; a compaction keeps the task, and so does `hc reset`
+- that new task shows on no board until its first prompt, and goes if its session ends before
 - each task shows its state: `Backlog`, `Running`, `Needs me`, `Review`, `Parked` or `Done`
 - `Waiting` is a running task that waits on its sub-agents or background jobs
 - a turn that ends on a question, or on an ask such as `Reply "go"` outside a plan, goes to `Needs me`

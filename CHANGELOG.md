@@ -7,6 +7,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 ### Changed
 
 - a task left in `Needs me` moves to `Parked` once its last session ends, its question kept as its last line: it used to stay there for good, marked closed; `s` or a reply resumes it as before. One you moved there yourself, or the run of a schedule, stays
+- the task a `/clear` opens shows on no board, nor in `hc ls`, until its first prompt names it, and goes if its session ends before: each `/clear` used to leave a `Cleared session` card in `Backlog` for good
 
 ## [1.4.0] - 2026-11-30
 

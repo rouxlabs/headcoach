@@ -786,9 +786,41 @@ func TestSessionStartClearAgainBeforeTheFirstPromptKeepsTheNewTask(t *testing.T)
 	pane := Origin{Pane: "%1"}
 	f.from("s1", pane, "UserPromptSubmit", P{"prompt": "first"})
 	eq(t, f.from("s2", pane, "SessionStart", P{"source": "clear"}), "s2")
+	f.from("s2", pane, "SessionEnd", P{"reason": "clear"})
 	eq(t, f.from("s3", pane, "SessionStart", P{"source": "clear"}), "s2")
 	eq(t, f.count("tasks"), 2)
 	eq(t, f.task("s2").State, "backlog")
+	eq(t, Blank(f.task("s2")), true)
+}
+
+func TestABlankTaskGoesWithItsSession(t *testing.T) {
+	f := newFixture(t)
+	pane := Origin{Pane: "%1"}
+	f.from("s1", pane, "UserPromptSubmit", P{"prompt": "first"})
+	f.from("s2", pane, "SessionStart", P{"source": "clear"})
+	os.MkdirAll(filepath.Dir(f.cfg.HandoffPath("s2")), 0o755)
+	os.WriteFile(f.cfg.HandoffPath("s2"), []byte("## Status\n"), 0o644)
+	f.from("s2", pane, "SessionEnd", P{"reason": "prompt_input_exit"})
+	if task, _ := f.st.Task("s2"); task != nil {
+		t.Errorf("the blank task stays: %+v", task)
+	}
+	if _, err := os.Stat(f.cfg.HandoffPath("s2")); !os.IsNotExist(err) {
+		t.Errorf("its handoff stays: %v", err)
+	}
+	eq(t, f.task("s1").State, "done")
+
+	// Named by its first prompt, it is a task like any other.
+	f.from("s3", pane, "UserPromptSubmit", P{"prompt": "again"})
+	f.from("s4", pane, "SessionStart", P{"source": "clear"})
+	f.from("s4", pane, "UserPromptSubmit", P{"prompt": "next"})
+	f.from("s4", pane, "SessionEnd", nil)
+	eq(t, []any{f.task("s4").State, Blank(f.task("s4"))}, []any{"review", false})
+
+	// So is one you named before it.
+	f.from("s5", pane, "SessionStart", P{"source": "clear"})
+	f.st.UpdateTask("s5", store.Fields{"title": "Kept"})
+	f.from("s5", pane, "SessionEnd", nil)
+	eq(t, f.task("s5").State, "backlog")
 }
 
 func TestATitleOnlyTaskKeepsItsTitleOnTheFirstPrompt(t *testing.T) {
