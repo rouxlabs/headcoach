@@ -109,6 +109,7 @@ Then:
 
 - `hc ls` lists the sessions and the limits
 - `hc ls --sort cost` puts the most expensive session first, `--sort idle` the most recently active one
+- `hc ls --orphans` lists the sessions of the board's tmux that belong to no task, such as one whose task was deleted, `hc rm --orphans` ends them, from you only, not from a session; `hc ls` says when there are some
 - `hc new -s "<prompt>"` starts a session in the current directory
 - `hc attach <id>` enters a session
 - `hc switch` lists the tasks you entered, the latest first, and enters the one you pick

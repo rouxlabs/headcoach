@@ -120,6 +120,7 @@ func init() {
 		}},
 		{name: "ls", help: "list tasks as a tree", run: cmdLs, flags: []flag{
 			{name: "all", short: "a", help: "include done tasks"},
+			{name: "orphans", help: "list the sessions of the board's tmux that belong to no task instead; hc rm --orphans ends them"},
 			{name: "sort", short: "s", value: true, help: "state (default); idle, the most recently active first; cost, tokens or ctx, the biggest first"},
 			jsonFlag,
 		}},
@@ -159,8 +160,9 @@ func init() {
 		{name: "adopt", args: task, help: "move a session from your tmux into the board's own tmux", min: 1, max: 1, run: cmdAdopt},
 		{name: "screen", args: task, help: "print what a task's terminal is showing", min: 1, max: 1, run: cmdScreen},
 		{name: "keys", args: task + " <key>...", help: "press keys in a task's terminal to answer a dialog, e.g. Down Enter; from a session, only in the tasks it drives", min: 2, max: -1, run: cmdKeys},
-		{name: "rm", args: task, help: "delete a task and the tasks under it from the board (the Claude sessions are kept, unless --kill)", min: 1, max: 1, run: cmdRm, flags: []flag{
+		{name: "rm", args: task, help: "delete a task and the tasks under it from the board (the Claude sessions are kept, unless --kill)", max: 1, run: cmdRm, flags: []flag{
 			{name: "kill", short: "k", help: "end their Claude sessions too, those in the board's own tmux; never one in your tmux or in Herdr; from a session, only those of the tasks it drives"},
+			{name: "orphans", help: "instead, end the sessions of the board's tmux that belong to no task, see hc ls --orphans; not from a session"},
 		}},
 		{name: "schedule", args: "[ls | add <prompt>... | run|pause|resume|rm <schedule> | timer <schedule> <duration|off> | model|effort <schedule> <value|default>]", max: -1, run: cmdSchedule,
 			help: "tasks that start themselves at a time of day, or on a cron line", flags: []flag{
@@ -373,6 +375,22 @@ func cmdLs(e *env, p parsed) error {
 	if !known {
 		return usageError{fmt.Sprintf("cannot sort by '%s'. Known: %s", by, strings.Join(format.Sorts, ", "))}
 	}
+	var orphans struct {
+		Orphans []api.Orphan `json:"orphans"`
+	}
+	// The list goes on without the line about them: a daemon older than hc has no orphans to tell.
+	if err := e.client.Call("GET", "/api/orphans", nil, &orphans); err != nil && p.has("orphans") {
+		return err
+	}
+	if p.has("orphans") {
+		return e.printOrphans(orphans.Orphans, p.has("json"))
+	}
+	defer func() {
+		if n := len(orphans.Orphans); n > 0 && !p.has("json") {
+			e.printf("\n%s\n", e.paint(fmt.Sprintf("%s of the board's tmux without a task: hc ls --orphans",
+				format.Counted(n, "session")), "dim"))
+		}
+	}()
 	board, err := e.client.Board()
 	if err != nil {
 		return err
@@ -436,6 +454,27 @@ func cmdLs(e *env, p parsed) error {
 		e.printf("\n")
 		e.printLimits(board.Limits)
 	}
+	return nil
+}
+
+// printOrphans lists the sessions of the board's tmux that belong to no task.
+func (e *env) printOrphans(list []api.Orphan, asJSON bool) error {
+	if asJSON {
+		return e.json(list)
+	}
+	if len(list) == 0 {
+		e.printf("No session of the board's tmux is without a task\n")
+		return nil
+	}
+	e.printf("%s\n", e.paint(fmt.Sprintf("%-6s %-36s %6s  %s", "PANE", "SESSION", "AGE", "DIR"), "dim"))
+	for _, o := range list {
+		age := "-"
+		if o.SessionID != "" {
+			age = format.Human(o.Age)
+		}
+		e.printf("%-6s %-36s %6s  %s\n", o.Pane, orDash(o.SessionID), age, orDash(o.Cwd))
+	}
+	e.printf("\n%s\n", e.paint("hc rm --orphans ends them", "dim"))
 	return nil
 }
 
@@ -1009,6 +1048,27 @@ func cmdKeys(e *env, p parsed) error {
 }
 
 func cmdRm(e *env, p parsed) error {
+	if p.has("orphans") {
+		if len(p.args) > 0 || p.has("kill") {
+			return usageError{"--orphans takes no task and no --kill"}
+		}
+		var out struct {
+			Ended []api.Orphan `json:"ended"`
+		}
+		if err := e.client.Call("DELETE", "/api/orphans", nil, &out); err != nil {
+			return err
+		}
+		for _, o := range out.Ended {
+			e.printf("ended %s %s\n", o.Pane, orDash(o.SessionID))
+		}
+		if len(out.Ended) == 0 {
+			e.printf("No session of the board's tmux is without a task\n")
+		}
+		return nil
+	}
+	if len(p.args) != 1 {
+		return usageError{"rm takes one task"}
+	}
 	var out struct {
 		Deleted  string   `json:"deleted"`
 		Children []string `json:"children"`

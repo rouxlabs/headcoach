@@ -218,6 +218,8 @@ func (s *Server) Handler() http.Handler {
 	locked("POST /api/tasks/{id}/keys", s.keys)
 	locked("POST /api/tasks/{id}/focus", s.focus)
 	locked("POST /api/tasks/{id}/adopt", s.adopt)
+	locked("GET /api/orphans", s.listOrphans)
+	locked("DELETE /api/orphans", s.endOrphans)
 	locked("POST /api/pair/code", s.pairCode)
 	mux.HandleFunc("POST /api/pair", s.pairDevice)
 	locked("GET /api/devices", s.listDevices)

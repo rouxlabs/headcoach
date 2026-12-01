@@ -8,6 +8,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 - `done_hide_after` in the config hides a task that has been in Done that long, `12h` by default, `0` never: Done tasks used to stay in sight until you hid each one with `h`; a pinned task, or one you show again with `h`, stays
 - deleting a task can end its Claude session too, and those of the tasks under it, when they run in the board's tmux: `k` in the question of `x`, `hc rm --kill`, or Delete and end its session on the web board; a session ends only those of the tasks it drives; a deleted task's session used to run on unseen, and one in your tmux or in Herdr still does
+- `hc ls --orphans` lists the sessions of the board's tmux that belong to no task, `hc rm --orphans` ends them, from you only, not from a session, and `hc ls` says when there are some
 
 ### Changed
 
