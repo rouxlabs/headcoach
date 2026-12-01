@@ -710,6 +710,36 @@ func TestSessionEndParksNoTaskSomethingElseHolds(t *testing.T) {
 	eq(t, f.task("s6").State, "needs")
 }
 
+// A task whose last session ended while it waited, before the board parked such tasks, is parked later.
+func TestParkLeftovers(t *testing.T) {
+	f := newFixture(t)
+	ended := func(session, state, by string) {
+		f.from(session, Origin{}, "UserPromptSubmit", P{"prompt": "x"})
+		f.st.SetState(session, state, by, store.Fields{"ask": "Go?"})
+		f.st.Exec("UPDATE history SET at = at - 100 WHERE task_id = ?", session)
+		f.st.Exec("UPDATE sessions SET live = 0, ended_at = ? WHERE session_id = ?", store.Now()-50, session)
+	}
+	ended("needs", "needs", "hook")
+	ended("review", "review", "hook")
+	ended("yours", "needs", "you")
+	ended("run", "needs", "hook")
+	f.st.Exec("UPDATE tasks SET source = 'schedule' WHERE id = 'run'")
+	// Moved there since its session ended.
+	ended("moved", "needs", "hook")
+	f.st.Exec("UPDATE history SET at = at + 100 WHERE task_id = 'moved'")
+	// Still live: it can answer.
+	f.from("live", Origin{}, "UserPromptSubmit", P{"prompt": "x"})
+	f.from("live", Origin{}, "Stop", P{"last_assistant_message": "Go?"})
+	if err := f.b.ParkLeftovers(); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"needs": "parked", "review": "review", "yours": "needs", "run": "needs",
+		"moved": "needs", "live": "needs"} {
+		eq(t, []string{id, f.task(id).State}, []string{id, want})
+	}
+	eq(t, f.task("needs").Last, "Go?")
+}
+
 func TestSessionEndOfAnUnknownSession(t *testing.T) {
 	f := newFixture(t)
 	eq(t, f.from("ghost", Origin{}, "SessionEnd", nil), "")

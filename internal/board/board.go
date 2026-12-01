@@ -882,6 +882,12 @@ func (b *Board) endSession(sessionID string, settle bool) error {
 		_, err = b.st.SetState(task.ID, "review", "hook", store.Fields{"last": "Session closed"})
 		return err
 	}
+	return b.park(task)
+}
+
+// park parks a task that waits on you with no session left to answer it, its question kept as its last
+// line, unless you moved it where it is.
+func (b *Board) park(task *store.Task) error {
 	by, err := b.lastMove(task.ID)
 	if err != nil || byHand(by) {
 		return err
@@ -892,4 +898,23 @@ func (b *Board) endSession(sessionID string, settle bool) error {
 	}
 	_, err = b.st.SetState(task.ID, "parked", ByBoard, store.Fields{"last": last})
 	return err
+}
+
+// ParkLeftovers parks the tasks whose last session ended while they waited on you in needs, with no end seen
+// for it: before the board parked such tasks, or while the daemon was down. Not one that moved there since
+// its session ended.
+func (b *Board) ParkLeftovers() error {
+	left, err := b.st.Tasks("WHERE state = 'needs' AND source != 'schedule'" +
+		" AND NOT EXISTS (SELECT 1 FROM sessions WHERE task_id = tasks.id AND live = 1)" +
+		" AND (SELECT max(ended_at) FROM sessions WHERE task_id = tasks.id) >" +
+		" (SELECT max(at) FROM history WHERE task_id = tasks.id)")
+	if err != nil {
+		return err
+	}
+	for i := range left {
+		if err := b.park(&left[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
