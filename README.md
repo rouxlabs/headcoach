@@ -19,6 +19,7 @@ The same board in the browser:
 ## What it does
 
 - every Claude Code session becomes a task on the board the moment you send its first prompt
+- a task takes the name Claude Code gives its session, the one `/resume` shows: the one `/rename` set, else the latest its model wrote, else its first prompt; a title you give in hc, with `t`, `hc new -t` or a schedule, stays; the details, `hc show` and the web panel keep the first prompt
 - a `/clear` you type closes the task as `Done` and starts a new one in `Backlog`, named by its first prompt; a compaction keeps the task, and so does `hc reset`
 - that new task shows on no board until its first prompt, and goes if its session ends before
 - each task shows its state: `Backlog`, `Running`, `Needs me`, `Review`, `Parked` or `Done`
@@ -84,7 +85,7 @@ Then:
 | `r` | reply to the session; on a question, the answer goes in its "Type something" option |
 | `n` | new session: its folder, its profile, then its title; `tab` lists the folders |
 | `c` | copy: a new session in the same folder, with the same profile |
-| `t` | rename |
+| `t` | rename; that title stays, whatever Claude Code names the session |
 | `A` | adopt a session from your own tmux |
 | `S` | schedules |
 | `R` | review queue: what waits on you in Review, `o` opens its pull request or its diff |

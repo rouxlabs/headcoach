@@ -834,6 +834,10 @@ func describe(t *api.Task) []cell {
 	if t.Parent != "" {
 		lines = append(lines, [2]string{"parent", board.Short(t.Parent)})
 	}
+	// The first prompt stays in sight once Claude Code names the session otherwise.
+	if first := board.Clip(board.FirstLine(t.Prompt), 100); first != "" && first != t.Title {
+		lines = append(lines, [2]string{"prompt", first})
+	}
 	for _, line := range append(lines, [2]string{"resume", t.Resume}) {
 		label(line[0])
 		style := plain
