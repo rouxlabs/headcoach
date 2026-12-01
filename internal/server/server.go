@@ -113,7 +113,10 @@ type Server struct {
 	// Inspect reads the change in a task's checkout, for the review queue. Tests replace it.
 	Inspect func(dir, base string) *review.Change
 	// PRState asks the forge about a pull or merge request. Tests replace it.
-	PRState     func(url string) review.PR
+	PRState func(url string) review.PR
+	// ClaudeDir is Claude Code's config dir when none is set: where the sweep reads the pid files of a session
+	// that names none. Tests replace it.
+	ClaudeDir   string
 	attachCheck time.Duration
 	// clearWait is how long a reset waits for the cleared session to come back before it briefs it.
 	clearWait time.Duration
@@ -147,7 +150,14 @@ func New(cfg *config.Config, st *store.Store, tm Tmux) *Server {
 		Log: transcript.Log, AttachProcess: attachProcess, attachCheck: attachCheck, Inspect: review.InspectCached,
 		PRState: review.StateOf, clearWait: 15 * time.Second, PeerIsYou: peerIsYou,
 		answerWait: 150 * time.Millisecond, answering: map[string]bool{},
-		talk: newTalkHub(), talkPing: 15 * time.Second}
+		talk: newTalkHub(), talkPing: 15 * time.Second,
+		ClaudeDir: claudeDir()}
+}
+
+// claudeDir is the config dir of a session that reports none: the hook sends its own CLAUDE_CONFIG_DIR,
+// so an empty one means Claude Code's default, whatever the daemon's environment says.
+func claudeDir() string {
+	return config.ExpandUser("~/.claude")
 }
 
 // httpError is an error with the status the client should get.
@@ -423,7 +433,11 @@ func (s *Server) herdrSession(taskID string) (*store.Session, error) {
 // its id, and without its Claude Code integration Herdr knows no session id: then the session is the agent
 // in its own pane, or else the only agent in its directory, as long as no other session claims that pane.
 func (s *Server) herdrPane(sess *store.Session) (string, error) {
-	agents := s.Herdr.Agents(sess.HerdrSocket)
+	return s.herdrPaneIn(sess, s.Herdr.Agents(sess.HerdrSocket))
+}
+
+// herdrPaneIn is herdrPane among the agents Herdr runs on the session's socket.
+func (s *Server) herdrPaneIn(sess *store.Session, agents map[string]herdr.Agent) (string, error) {
 	for pane, agent := range agents {
 		if agent.Session == sess.SessionID {
 			return pane, nil
@@ -547,6 +561,8 @@ func (s *Server) reconcile() error {
 	if err != nil {
 		return err
 	}
+	// A tmux that fails to answer looks like a gone pane: a running process says otherwise.
+	alive, _ := claudeProcesses(s.configDirs(live))
 	for i := range live {
 		sess := &live[i]
 		known := s.tmux.Panes(sess.Socket)
@@ -555,7 +571,7 @@ func (s *Server) reconcile() error {
 		if len(known) == 0 && !s.private(sess) {
 			continue
 		}
-		if !known[sess.Pane] {
+		if !known[sess.Pane] && !alive[sess.SessionID] {
 			if err := s.board.CloseSession(sess.SessionID); err != nil {
 				return err
 			}

@@ -18,7 +18,6 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ### Fixed
 
-- `hc reply` and `hc talk` reach a session again once Escape took its dialog down: they no longer say it shows a dialog when its prompt is back on screen
 
 ## [1.4.0] - 2026-11-30
 

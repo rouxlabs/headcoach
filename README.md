@@ -155,6 +155,7 @@ Then:
 - a session in tmux is driven through tmux, whatever `HERDR_*` variables that tmux was started with
 - a session you start yourself is tracked too, and stays where you started it
 - closing the board stops nothing
+- a session killed or crashed is closed within a minute, as its end would have closed it: the daemon looks for its process in the pid files Claude Code keeps in the `sessions` folder of its config dir; one that a tmux or Herdr pane still holds, or that is less than a minute old, stays
 - `private_tmux = false` opens the board's sessions as windows in your tmux instead
 - a session you start in a [Herdr](https://herdr.dev) pane is tracked with that pane, and the board shows `herdr` where it runs
 - a `/clear` or a compaction there is followed by its pane, as in tmux
