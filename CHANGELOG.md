@@ -4,6 +4,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- `done_hide_after` in the config hides a task that has been in Done that long, `12h` by default, `0` never: Done tasks used to stay in sight until you hid each one with `h`; a pinned task, or one you show again with `h`, stays
+
 ### Changed
 
 - a task left in `Needs me` moves to `Parked` once its last session ends, its question kept as its last line: it used to stay there for good, marked closed; `s` or a reply resumes it as before. One you moved there yourself, or the run of a schedule, stays

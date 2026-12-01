@@ -110,6 +110,26 @@ func TestSweepAsksHerdrWhereItsSessionsRun(t *testing.T) {
 	eq(t, []bool{f.session("inherdr").Live, f.session("probe").Live}, []bool{true, false})
 }
 
+func TestSweepHidesWhatStayedLongInDone(t *testing.T) {
+	f := newFixture(t)
+	old := f.newTask(nil).str("id")
+	f.ok(f.patch("/api/tasks/"+old, obj{"state": "done"}))
+	recent := f.newTask(nil).str("id")
+	f.ok(f.patch("/api/tasks/"+recent, obj{"state": "done"}))
+	f.st.Exec("UPDATE history SET at = at - 13 * 3600 WHERE task_id = ?", old)
+	f.sweep()
+	eq(t, []bool{f.task(old).Hidden, f.task(recent).Hidden}, []bool{true, false})
+	// Shown again with h, it stays.
+	f.ok(f.patch("/api/tasks/"+old, obj{"hidden": false}))
+	f.sweep()
+	eq(t, f.task(old).Hidden, false)
+	// Zero turns it off.
+	f.cfg.DoneHideAfter = 0
+	f.st.Exec("UPDATE history SET at = at - 13 * 3600 WHERE task_id = ?", recent)
+	f.sweep()
+	eq(t, f.task(recent).Hidden, false)
+}
+
 func TestSweepDeletesTheBlankTasksNoSessionHolds(t *testing.T) {
 	f := newFixture(t)
 	f.tmux.known["%9"], f.tmux.known["%8"] = true, true

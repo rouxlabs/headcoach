@@ -97,7 +97,7 @@ Then:
 | `/` | fuzzy filter by title, repo or task id: `hcfz` finds "headcoach fuzzy", the cursor goes to the best fit, the arrows move it as you type |
 | `:` | command line: `update` installs the latest release, `restart` restarts the daemon, `columns` opens the columns, `help`, `q` |
 | `u` | update: install the latest release, after its notes and a yes |
-| `h` | hide a Done task, or show a hidden one again; a Done task stays on the board, dimmed, until you hide it |
+| `h` | hide a Done task, or show a hidden one again; a Done task stays on the board, dimmed, until you hide it or `done_hide_after` passes, see [Configuration](#configuration) |
 | `d` | show or hide the hidden Done tasks |
 | `x` | delete from the board, with the tasks under it |
 | `X` | delete from the board in 10 minutes, without a question; `X` again keeps it |
@@ -338,6 +338,7 @@ Then:
 - `test_pattern` names the commands that run tests, for the review queue, by default `make check`, `go test`, `npm test`, `pytest` and the like; `""` turns it off
 - `persona_pattern` names the skills that count as a persona, by default `(^|[-_])(developer|reviewer|architect|researcher|planner|tester)($|[-_])`
 - `workdir = "~/code"` makes `hc new -C myidea` mean `~/code/myidea`
+- `done_hide_after = "12h"` hides a task that has been in Done that long, as `h` does; `0` never does; a pinned task, or one you showed again with `h`, stays
 - a `--dir` folder that does not exist yet is created after a y/n prompt
 
 ## Uninstall
