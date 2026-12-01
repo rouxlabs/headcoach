@@ -13,6 +13,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/config"
 	"github.com/rouxlabs/headcoach/internal/herdr"
 	"github.com/rouxlabs/headcoach/internal/store"
+	"github.com/rouxlabs/headcoach/internal/transcript"
 )
 
 const (
@@ -37,6 +38,9 @@ func (s *Server) RunSweep(stop <-chan struct{}) {
 		}
 		if err := s.ShipCheck(); err != nil {
 			log.Printf("review: %v", err)
+		}
+		if err := s.NameOlderTasks(); err != nil {
+			log.Printf("titles: %v", err)
 		}
 		select {
 		case <-stop:
@@ -76,6 +80,45 @@ func (s *Server) Sweep(now time.Time) error {
 	}
 	for _, task := range blank {
 		if _, err := s.removeTask(task.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// namedPerSweep is how many tasks from before titles came from Claude Code one sweep names.
+const namedPerSweep = 10
+
+// NameOlderTasks names the tasks from before titles came from Claude Code, a few at a time: a task that
+// never runs again sends no hook to name it. It reads their transcripts without the lock.
+func (s *Server) NameOlderTasks() error {
+	s.mu.Lock()
+	rows, err := s.st.Query("SELECT id, coalesce((SELECT transcript_path FROM sessions WHERE task_id = tasks.id"+
+		" ORDER BY started_at DESC LIMIT 1), '') FROM tasks WHERE titled < 0 LIMIT ?", namedPerSweep)
+	paths := map[string]string{}
+	for err == nil && rows.Next() {
+		var id, path string
+		if err = rows.Scan(&id, &path); err == nil {
+			paths[id] = path
+		}
+	}
+	if rows != nil {
+		rows.Close()
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	found := map[string]transcript.Titles{}
+	for id, path := range paths {
+		if path != "" {
+			found[id], _ = s.ReadTitles(path, -1)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id := range paths {
+		if _, err := s.board.Retitle(id, found[id].AI, found[id].Custom); err != nil {
 			return err
 		}
 	}

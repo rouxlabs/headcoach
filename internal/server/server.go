@@ -108,6 +108,8 @@ type Server struct {
 	Ask func(launcher, model, prompt, cwd string) (string, error)
 	// Log reads the end of a task's conversation from its transcripts. Tests replace it.
 	Log func(paths []string, limit int) []transcript.Turn
+	// ReadTitles reads the titles Claude Code wrote in a transcript from an offset on. Tests replace it.
+	ReadTitles func(path string, from int64) (transcript.Titles, int64)
 	// AttachProcess builds the process an attached client talks to, from the attach command. Tests replace it.
 	AttachProcess func(command []string) *exec.Cmd
 	// Inspect reads the change in a task's checkout, for the review queue. Tests replace it.
@@ -132,15 +134,18 @@ type Server struct {
 
 	mu            sync.Mutex
 	lastReconcile float64
-	pair          pairing
-	fallback      fallback
+	// titlesRead is how far the board has read each transcript for the titles Claude Code writes in it.
+	titlesRead map[string]int64
+	pair       pairing
+	fallback   fallback
 }
 
 // New builds the daemon over an open store.
 func New(cfg *config.Config, st *store.Store, tm Tmux) *Server {
 	return &Server{cfg: cfg, st: st, board: board.New(st, cfg), tmux: tm, Herdr: &herdr.Client{}, Ask: ask.Run,
 		Log: transcript.Log, AttachProcess: attachProcess, attachCheck: attachCheck, Inspect: review.InspectCached,
-		PRState: review.StateOf, clearWait: 15 * time.Second, PeerIsYou: peerIsYou, ClaudeDir: claudeDir()}
+		PRState: review.StateOf, clearWait: 15 * time.Second, PeerIsYou: peerIsYou, ClaudeDir: claudeDir(),
+		ReadTitles: transcript.ReadTitles}
 }
 
 // claudeDir is the config dir of a session that reports none: the hook sends its own CLAUDE_CONFIG_DIR,
@@ -952,6 +957,36 @@ func (s *Server) closeSessions(taskID string) error {
 
 // --- hooks ---------------------------------------------------------------------------
 
+// retitle reads what a session's transcript gained since the last look for the titles Claude Code gives
+// it, and names its task after them, see board.Retitle. It is called with the lock held, and lets go of it
+// while it reads: after a restart of the daemon, that is up to the last 8 MiB of the transcript.
+func (s *Server) retitle(taskID, sid string) error {
+	sess, err := s.st.Session(sid)
+	if err != nil || sess == nil || sess.TranscriptPath == "" {
+		return err
+	}
+	if s.titlesRead == nil {
+		s.titlesRead = map[string]int64{}
+	}
+	from, seen := s.titlesRead[sess.TranscriptPath]
+	if !seen {
+		from = -1 // the latest titles are near the end; those before are on the board already
+	}
+	s.mu.Unlock()
+	titles, next := s.ReadTitles(sess.TranscriptPath, from)
+	s.mu.Lock()
+	// Another event of the session read the same part meanwhile: its titles may be newer.
+	if now, ok := s.titlesRead[sess.TranscriptPath]; ok != seen || ok && now != from {
+		return nil
+	}
+	s.titlesRead[sess.TranscriptPath] = next
+	if titles == (transcript.Titles{}) && seen {
+		return nil
+	}
+	_, err = s.board.Retitle(taskID, titles.AI, titles.Custom)
+	return err
+}
+
 func (s *Server) hook(r *http.Request) (any, error) {
 	payload, err := body(r)
 	if err != nil {
@@ -992,6 +1027,11 @@ func (s *Server) hook(r *http.Request) (any, error) {
 	}
 	if taskID == "" {
 		return map[string]any{"task": nil}, nil
+	}
+	if sid, _ := payload["session_id"].(string); sid != "" {
+		if err := s.retitle(taskID, sid); err != nil {
+			return nil, err
+		}
 	}
 	// A session you started yourself gets its window named the moment it becomes a task, and again when
 	// the event names its task: after a /clear you type, the first prompt does.
@@ -1156,6 +1196,12 @@ func (s *Server) createTask(r *http.Request) (any, error) {
 	}
 	task, err := s.addTask(title, prompt, str(data, "cwd"), str(data, "profile"), model, effort,
 		str(data, "source"), "", from.by(), truthy(data["start"]), timer)
+	if task != nil && strings.TrimSpace(str(data, "title")) == "" {
+		// The title of a task another agent adds comes from its prompt, as any other's.
+		if err := s.st.UpdateTask(task.ID, store.Fields{"titled": 0}); err != nil {
+			return nil, err
+		}
+	}
 	if task != nil && parent != "" {
 		if err := s.st.UpdateTask(task.ID, store.Fields{"parent": parent}); err != nil {
 			return nil, err
@@ -1178,6 +1224,10 @@ func (s *Server) createTask(r *http.Request) (any, error) {
 func (s *Server) addTask(title, prompt, cwd, profile, model, effort, source, schedule, by string, start bool, timer int) (*store.Task, error) {
 	prompt = strings.TrimSpace(prompt)
 	title = strings.TrimSpace(title)
+	titled := 0 // a title given is yours: Claude Code's names for the session do not replace it
+	if title != "" {
+		titled = 1
+	}
 	if title == "" {
 		title = board.Clip(board.FirstLine(prompt), 90)
 	}
@@ -1200,7 +1250,7 @@ func (s *Server) addTask(title, prompt, cwd, profile, model, effort, source, sch
 	task, err := s.st.CreateTask(store.Task{
 		ID: board.NewID(), Title: title, Prompt: prompt, Cwd: cwd, Repo: repo, Branch: branch, Profile: profile,
 		Source: source, Last: "Not started", Remote: board.GitRemote(cwd), EndsAt: endsAt(timer),
-		Model: model, Effort: effort, Schedule: schedule,
+		Model: model, Effort: effort, Schedule: schedule, Titled: titled,
 	}, by)
 	if err != nil {
 		return nil, err
@@ -1323,7 +1373,7 @@ func (s *Server) patchTask(r *http.Request) (any, error) {
 		if title == "" {
 			return nil, fail(400, "The title cannot be empty")
 		}
-		if err := s.st.UpdateTask(task.ID, store.Fields{"title": board.Clip(title, 200)}); err != nil {
+		if err := s.st.UpdateTask(task.ID, store.Fields{"title": board.Clip(title, 200), "titled": 1}); err != nil {
 			return nil, err
 		}
 	}

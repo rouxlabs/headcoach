@@ -505,6 +505,10 @@ func cmdShow(e *env, p parsed) error {
 	if t.Parent != "" {
 		lines = append(lines, [2]string{"parent", board.Short(t.Parent)})
 	}
+	// The first prompt stays in sight once Claude Code names the session otherwise.
+	if first := board.Clip(board.FirstLine(t.Prompt), 100); first != "" && first != t.Title {
+		lines = append(lines, [2]string{"prompt", first})
+	}
 	for _, line := range append(lines, [2]string{"resume", t.Resume}) {
 		e.printf("  %-8s %s\n", line[0], line[1])
 	}

@@ -744,6 +744,7 @@ function renderDrawer() {
     <dl class="kv">
       <dt>Task</dt><dd class="mono">${t.id}</dd>
       ${t.session_id && t.session_id !== t.id ? `<dt>Session</dt><dd class="mono">${t.session_id}</dd>` : ""}
+      ${t.prompt && t.prompt.trim().split("\n")[0] !== t.title ? `<dt>Prompt</dt><dd class="first">${esc(t.prompt.trim().split("\n")[0].slice(0, 300))}</dd>` : ""}
       <dt>Repo</dt><dd>${t.repo ? repoHtml(t) : "none"}</dd>
       <dt>Profile</dt><dd>${t.profile ? `<span class="tags"><span class="tag profile">${esc(t.profile)}</span></span>` : "none"}</dd>
       <dt>Branch</dt><dd class="mono">${esc(t.branch || "none")}</dd>

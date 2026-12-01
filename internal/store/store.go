@@ -61,6 +61,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     delete_at  REAL NOT NULL DEFAULT 0,
     seen_at    REAL NOT NULL DEFAULT 0,
     shown_at   REAL NOT NULL DEFAULT 0,
+    titled     INTEGER NOT NULL DEFAULT 0,
+    ai_title   TEXT NOT NULL DEFAULT '',
+    custom_title TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
@@ -223,7 +226,10 @@ type Task struct {
 	// DeleteAt is when the daemon deletes the task, as a Unix time. Zero: it stays.
 	DeleteAt float64 `json:"delete_at"`
 	// SeenAt is when you last went into the task's session, as a Unix time. Zero: never.
-	SeenAt    float64 `json:"seen_at"`
+	SeenAt float64 `json:"seen_at"`
+	// Titled says the title was set in hc: t, hc new -t, a schedule's title. Claude Code's own names
+	// for the session do not replace it. -1: a task from before the column, not told yet.
+	Titled    int     `json:"titled"`
 	CreatedAt float64 `json:"created_at"`
 	UpdatedAt float64 `json:"updated_at"`
 }
@@ -312,6 +318,9 @@ func Open(path string) (*Store, error) {
 		{"tasks", "delete_at", "REAL NOT NULL DEFAULT 0"},
 		{"tasks", "seen_at", "REAL NOT NULL DEFAULT 0"},
 		{"tasks", "shown_at", "REAL NOT NULL DEFAULT 0"},
+		{"tasks", "titled", "INTEGER NOT NULL DEFAULT -1"}, // whose title came from where is told later
+		{"tasks", "ai_title", "TEXT NOT NULL DEFAULT ''"},
+		{"tasks", "custom_title", "TEXT NOT NULL DEFAULT ''"},
 		{"schedules", "timer", "INTEGER NOT NULL DEFAULT 0"},
 		{"schedules", "model", "TEXT NOT NULL DEFAULT ''"},
 		{"schedules", "effort", "TEXT NOT NULL DEFAULT ''"},
@@ -382,7 +391,7 @@ func (s *Store) addColumn(table, column, decl string) error {
 // --- tasks ---------------------------------------------------------------------------
 
 const taskColumns = "id, title, prompt, state, cwd, repo, branch, profile, source, ask, ask_kind, last, remote," +
-	" persona, waiting, base, ends_at, model, effort, schedule, hidden, parent, pinned_at, delete_at, seen_at, created_at," +
+	" persona, waiting, base, ends_at, model, effort, schedule, hidden, parent, pinned_at, delete_at, seen_at, titled, created_at," +
 	" updated_at"
 
 type scanner interface{ Scan(dest ...any) error }
@@ -391,7 +400,7 @@ func scanTask(row scanner) (*Task, error) {
 	var t Task
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.State, &t.Cwd, &t.Repo, &t.Branch, &t.Profile, &t.Source,
 		&t.Ask, &t.AskKind, &t.Last, &t.Remote, &t.Persona, &t.Waiting, &t.Base, &t.EndsAt, &t.Model, &t.Effort, &t.Schedule, &t.Hidden, &t.Parent, &t.PinnedAt, &t.DeleteAt,
-		&t.SeenAt, &t.CreatedAt, &t.UpdatedAt)
+		&t.SeenAt, &t.Titled, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -453,9 +462,9 @@ func (s *Store) CreateTask(t Task, by string) (*Task, error) {
 		t.Source = "manual"
 	}
 	_, err := s.Exec(
-		"INSERT INTO tasks ("+taskColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		"INSERT INTO tasks ("+taskColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		t.ID, t.Title, t.Prompt, t.State, t.Cwd, t.Repo, t.Branch, t.Profile, t.Source, t.Ask, t.AskKind, t.Last,
-		t.Remote, t.Persona, t.Waiting, t.Base, t.EndsAt, t.Model, t.Effort, t.Schedule, false, t.Parent, 0, 0, 0, now, now,
+		t.Remote, t.Persona, t.Waiting, t.Base, t.EndsAt, t.Model, t.Effort, t.Schedule, false, t.Parent, 0, 0, 0, t.Titled, now, now,
 	)
 	if err != nil {
 		return nil, err
@@ -470,7 +479,7 @@ func (s *Store) CreateTask(t Task, by string) (*Task, error) {
 var taskFields = map[string]bool{
 	"title": true, "prompt": true, "state": true, "cwd": true, "repo": true, "branch": true, "profile": true,
 	"source": true, "ask": true, "ask_kind": true, "last": true, "remote": true, "persona": true,
-	"waiting": true, "base": true, "ends_at": true, "hidden": true, "parent": true, "delete_at": true,
+	"waiting": true, "base": true, "ends_at": true, "hidden": true, "parent": true, "delete_at": true, "titled": true,
 }
 
 // UpdateTask changes some columns of a task and its updated_at. Without fields it only touches updated_at.
