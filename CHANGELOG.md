@@ -4,6 +4,11 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- the web board turns URLs into links that open in a new tab, bare ones included
+- the web task panel answers an `AskUserQuestion` dialog with a card: a button per option, checkboxes for a multi-select question, an Other field and one Send, also `POST /api/tasks/<id>/answer`, which from a session works only on the tasks it drives
+
 ## [1.4.0] - 2026-11-30
 
 Only you reach your board now. Another account on the computer, another website or a proxy to the port needs a pairing, and a session can no longer act on a task it does not drive: its keys, slash commands and resets go only to the tasks under it. Nothing to do after `hc update`; a browser the board cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`. The board's files are readable by you only, and agents' text can no longer rewrite your terminal.

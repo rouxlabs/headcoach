@@ -1,0 +1,19 @@
+❯ Call AskUserQuestion once with one question, header "Deploy", multiSelect false, question text exactly: "Should I run
+  make deploy against the staging cluster now, or wait until the flaky integration test in internal/server/api_test.go
+  is fixed and the release branch has been cut by the team?" with options "Deploy now" (description "Runs make deploy
+  immediately") and "Wait" (description "Hold off until the test is fixed"). Then repeat the answer.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Deploy
+
+│ Should I run `make deploy` against the **staging** cluster now, or wait until the flaky integration test in
+│ internal/server/api_test.go is fixed and the release branch has been cut by the team?
+
+❯ 1. Deploy now
+     Runs `make deploy` immediately
+  2. Wait
+     Hold off until the test is fixed
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

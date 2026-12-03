@@ -146,6 +146,9 @@ func (s *Server) resetInput(r *http.Request) (*store.Task, *store.Session, strin
 			return nil, nil, "", fail(403, "A session resets only itself or a task it drives: ask your user to run hc reset")
 		}
 	}
+	if err := s.idle(task.ID); err != nil {
+		return nil, nil, "", err
+	}
 	h := s.readHandoff(task.ID)
 	if !written(h) {
 		return nil, nil, "", fail(409, "Nothing to start again from: write the task's handoff first, at %s. hc handoff init gives a template.", h.Path)

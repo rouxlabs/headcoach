@@ -1,0 +1,19 @@
+  ("URL w tresci pytania jest klikalny").
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Widok  ☒ Karta  ✔ Submit  →
+
+Review your answers
+
+ │ ● Ktory widok testujesz teraz? Sprawdz tez link w tresci: https://github.com/rouxlabs/headcoach
+   → Telefon
+ ● Co dziala dobrze w nowej karcie pytania?
+   → Opisy opcji, Linki, kiwi
+
+❯ 1. Submit answers
+  2. Cancel
+
+
+
+
+

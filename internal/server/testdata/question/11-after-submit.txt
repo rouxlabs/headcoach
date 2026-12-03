@@ -1,0 +1,14 @@
+❯ Ask the same Pets question again with AskUserQuestion, same options, multiSelect true. Then repeat the answer in one
+  line.
+
+⏺ Answered Claude's questions:
+  ⎿  · Which pets do you have? → Cat
+
+⏺ Pets: Cat.
+
+✻ Sautéed for 2s · done 4:30 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

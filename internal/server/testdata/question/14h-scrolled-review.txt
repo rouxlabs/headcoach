@@ -1,0 +1,15 @@
+  Other" ("Klawiatura nie zamyka sie przy odswiezaniu"), "Linki" ("URL w tresci pytania jest klikalny"). After the answer, repeat it in one line.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Widok  ☒ Karta  ✔ Submit  →
+
+Review your answers
+
+ ● Ktory widok testujesz teraz?
+   → Zaden
+ ● Co dziala dobrze w nowej karcie pytania?
+   → Linki, Duze przyciski, mango
+ ↑ 1 more line
+❯ 1. Submit answers
+  2. Cancel
+

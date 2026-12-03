@@ -65,7 +65,12 @@ type Detail struct {
 	Sessions []Session         `json:"sessions"`
 	Log      []transcript.Turn `json:"log"`
 	// Screen is what the terminal shows while a dialog is up, so it can be answered from the board.
-	Screen  string   `json:"screen"`
+	Screen string `json:"screen"`
+	// Questions are those of the AskUserQuestion dialog the live session shows, for POST answer. None
+	// for any other dialog.
+	Questions []store.Question `json:"questions,omitempty"`
+	// CanType says the board can type in the live session: in tmux, not in Herdr.
+	CanType bool     `json:"can_type"`
 	Handoff *Handoff `json:"handoff"`
 }
 

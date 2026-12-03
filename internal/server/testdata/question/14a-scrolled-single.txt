@@ -1,0 +1,15 @@
+←  ☐ Widok  ☐ Karta  ✔ Submit  →
+
+Ktory widok testujesz teraz?
+
+❯ 1. Telefon
+     Szuflada na pelnym ekranie
+  2. Desktop
+     Wysrodkowana szuflada
+↓ 3. Oba naraz
+     Oba widoki
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  6. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel
+
