@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -22,8 +24,10 @@ import (
 	"github.com/rouxlabs/headcoach/internal/herdr"
 	"github.com/rouxlabs/headcoach/internal/install"
 	"github.com/rouxlabs/headcoach/internal/server"
+	"github.com/rouxlabs/headcoach/internal/sh"
 	"github.com/rouxlabs/headcoach/internal/store"
 	"github.com/rouxlabs/headcoach/internal/tmux"
+	"github.com/rouxlabs/headcoach/internal/tui"
 )
 
 // fakeTmux is a tmux where every pane it was told about exists, and that remembers what was typed.
@@ -79,6 +83,17 @@ func newFixture(t *testing.T) *fixture {
 		"CLAUDECODE", "CLAUDE_CODE_SESSION_ID"} {
 		t.Setenv(name, "")
 	}
+	// No test reaches the service manager of the computer it runs on: hc service would replace its daemon.
+	bin := filepath.Join(tmp, "bin")
+	for _, name := range []string{"launchctl", "systemctl"} {
+		if err := os.MkdirAll(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +102,11 @@ func newFixture(t *testing.T) *fixture {
 	cfg.Profiles = []config.Profile{{Name: "team", Command: "claude-team"}}
 	f := &fixture{t: t, tmp: tmp, cfg: cfg, st: st, tmux: &fakeTmux{panes: map[string]bool{"%1": true}}}
 	f.srv = server.New(cfg, st, f.tmux)
+	// The test runs as you: without this, any client would be let in, token or not.
+	f.srv.PeerIsYou = func(client, server string) bool { return false }
+	if f.srv.Token, err = config.NewToken(); err != nil {
+		t.Fatal(err)
+	}
 	web := httptest.NewServer(f.srv.Handler())
 	t.Cleanup(func() { web.Close(); st.Close() })
 	f.url = web.URL
@@ -121,6 +141,7 @@ func (f *fixture) hook(name, sid, pane string, body map[string]any) {
 	raw, _ := json.Marshal(payload)
 	req, _ := http.NewRequest("POST", f.url+"/api/hook", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+config.ReadToken())
 	if pane != "" {
 		req.Header.Set("X-Tmux-Pane", pane)
 	}
@@ -330,6 +351,13 @@ func TestTeam(t *testing.T) {
 	var team api.Team
 	if err := json.Unmarshal([]byte(f.ok("team", "--json")), &team); err != nil || len(team.Members) != 2 || team.Members[1].Depth != 1 {
 		t.Errorf("--json: %+v %v", team, err)
+	}
+	// rm takes the tasks under it along, and says how many.
+	if out := f.ok("rm", "abcd"); out != "deleted abcd1234 with 2 tasks under it\n" {
+		t.Errorf("rm of a parent printed %q", out)
+	}
+	if out := f.ok("ls"); strings.Contains(out, "Child") {
+		t.Errorf("a child outlived its parent:\n%s", out)
 	}
 }
 
@@ -561,11 +589,35 @@ func TestAskAndOpen(t *testing.T) {
 		t.Errorf("ask printed %q", out)
 	}
 	var opened string
-	old := openBrowser
-	defer func() { openBrowser = old }()
-	openBrowser = func(url string) { opened = url }
+	oldOpen, oldWSL := openBrowser, inWSL
+	defer func() { openBrowser, inWSL = oldOpen, oldWSL }()
+	openBrowser = func(url string) error { opened = url; return nil }
+	inWSL = func() bool { return false }
+	// A browser that runs as you gets in as it is: no code goes on the opener's command line.
 	if out := f.ok("open"); out != f.url+"\n" || opened != f.url {
-		t.Errorf("open printed %q and opened %q", out, opened)
+		t.Fatalf("open printed %q and opened %q", out, opened)
+	}
+	// In WSL, it opens the board logged in: the address carries a code that pairs this browser, once.
+	inWSL = func() bool { return true }
+	out := f.ok("open")
+	code, found := strings.CutPrefix(opened, f.url+"/#login=")
+	if out != f.url+"\n" || !found || len(code) != 9 {
+		t.Fatalf("open printed %q and opened %q", out, opened)
+	}
+	req, _ := http.NewRequest("POST", f.url+"/api/pair", strings.NewReader(`{"code": "`+code+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Set-Cookie"), "hc_device=") {
+		t.Fatalf("login: %v %v", resp, err)
+	}
+	resp.Body.Close()
+	// No browser opens, in WSL or not: the address to log in with is printed.
+	openBrowser = func(url string) error { opened = url; return errors.New("no opener") }
+	for _, wsl := range []bool{true, false} {
+		inWSL = func() bool { return wsl }
+		if out := f.ok("open"); !strings.HasPrefix(out, "Open this address within a minute to log in: "+f.url+"/#login=") {
+			t.Errorf("open without a browser, wsl %v, printed %q", wsl, out)
+		}
 	}
 }
 
@@ -576,7 +628,10 @@ func TestLimits(t *testing.T) {
 	}
 	// Half of the window used in its first hour: at that pace it runs out before it resets.
 	status := fmt.Sprintf(`{"rate_limits": {"five_hour": {"used_percentage": 50, "resets_at": %d}}}`, time.Now().Unix()+4*3600)
-	resp, err := http.Post(f.url+"/api/status", "application/json", strings.NewReader(status))
+	req, _ := http.NewRequest("POST", f.url+"/api/status", strings.NewReader(status))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+config.ReadToken())
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatal(resp, err)
 	}
@@ -655,6 +710,129 @@ func TestAttach(t *testing.T) {
 	}
 }
 
+func TestSwitch(t *testing.T) {
+	f := newFixture(t)
+	var ran [][]string
+	var replaced []string
+	var current string
+	var pick *api.Task
+	var told []string
+	oldAttach, oldSwitch, oldReplace, oldTell := runAttach, runSwitch, replaceClient, tellClient
+	defer func() { runAttach, runSwitch, replaceClient, tellClient = oldAttach, oldSwitch, oldReplace, oldTell }()
+	tellClient = func(client, text string) error {
+		told = append(told, client+" "+text)
+		return nil
+	}
+	runAttach = func(argv, environ []string) error { ran = append(ran, argv); return nil }
+	runSwitch = func(c *client.Client, theme, from string) (*api.Task, error) { current = from; return pick, nil }
+	replaceClient = func(client, command string) error {
+		replaced = append(replaced, client+" "+command)
+		return nil
+	}
+
+	short := strings.Fields(f.ok("new", "-C", f.tmp, "do it"))[0]
+	task, err := client.New(f.url).Task(short)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Closed without a pick: nothing happens.
+	t.Setenv("HC_TASK", "from0001")
+	f.ok("switch")
+	if current != "from0001" || len(ran)+len(replaced) != 0 {
+		t.Errorf("a closed switcher, from %q: ran %v, replaced %v", current, ran, replaced)
+	}
+
+	// From a terminal: it enters the task picked, as hc attach does, and notes it as seen.
+	pick = &task
+	f.ok("switch")
+	if want := tmux.AttachCommand("%101", f.cfg.TmuxSocket()); len(ran) != 1 || !reflect.DeepEqual(ran[0], want) {
+		t.Errorf("switch ran %v, want %v", ran, want)
+	}
+	if seen, _ := f.st.Task(task.ID); seen.SeenAt == 0 {
+		t.Error("the task entered is not seen")
+	}
+
+	// In a popup over a session of the board's tmux: the terminal the key came from moves to the task's
+	// session, in the same tmux.
+	var switched []string
+	oldSwitchClient := switchClient
+	defer func() { switchClient = oldSwitchClient }()
+	switchClient = func(client, pane string) error {
+		switched = append(switched, client+" "+pane)
+		return nil
+	}
+	t.Setenv("HC_CLIENT", "/dev/ttys042")
+	f.ok("switch", "--popup")
+	if want := []string{"/dev/ttys042 %101"}; len(ran)+len(replaced) != 1 || !reflect.DeepEqual(switched, want) {
+		t.Errorf("switch --popup switched %q, want %q (ran %v, replaced %q)", switched, want, ran, replaced)
+	}
+
+	// Ctrl-^ from the only task entered: there is none to go back to, and it says so on that terminal.
+	t.Setenv("HC_TASK", task.ID)
+	f.ok("switch", "--last")
+	if want := []string{"/dev/ttys042 hc: no task entered before this one"}; len(switched) != 1 || !reflect.DeepEqual(told, want) {
+		t.Errorf("switch --last with no other task: told %q, switched %q", told, switched)
+	}
+
+	// Once you entered another, it goes straight back to the task entered before, without the switcher,
+	// and notes it as entered: pressed again, it comes back.
+	other := strings.Fields(f.ok("new", "-C", f.tmp, "do that"))[0]
+	otherTask, err := client.New(f.url).Task(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SeeTask(otherTask.ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HC_TASK", otherTask.ID)
+	current = ""
+	f.ok("switch", "--last")
+	if want := "/dev/ttys042 %101"; len(switched) != 2 || switched[1] != want || current != "" {
+		t.Errorf("switch --last switched %q, want %q", switched, want)
+	}
+	board, err := client.New(f.url).Board()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back := tui.Previous(board.Tasks, task.ID); back == nil || back.ID != otherTask.ID {
+		t.Errorf("after the switch, Ctrl-^ would go to %v, want %s", back, otherTask.ID)
+	}
+
+	// A task with no session in the board's tmux: a new attach takes the terminal over, drawn on the
+	// terminal itself.
+	delete(f.tmux.panes, "%101")
+	f.ok("switch", "--last")
+	exe, _ := os.Executable()
+	if want := []string{"/dev/ttys042 /bin/sh -c " + sh.Quote("exec "+sh.Quote(exe)+" attach "+task.ID+" 1<>/dev/tty")}; len(switched) != 2 || !reflect.DeepEqual(replaced, want) {
+		t.Errorf("switch --last to a task not live replaced the client with %q, want %q (switched %q)", replaced, want, switched)
+	}
+
+	// Without the terminal the key came from, it would guess one, maybe another terminal: it refuses.
+	t.Setenv("HC_CLIENT", "")
+	for _, flag := range []string{"--popup", "--last"} {
+		if code, _, stderr := f.hc("switch", flag); code == 0 || !strings.Contains(stderr, "Ctrl-\\") || len(replaced)+len(switched) != 3 {
+			t.Errorf("switch %s without HC_CLIENT: exit %d, %q, replaced %q", flag, code, stderr, replaced)
+		}
+	}
+}
+
+// Ctrl-\ pressed again while a switch hands the terminal over is dropped, not a crash of hc attach.
+func TestAttachDropsAQuit(t *testing.T) {
+	f := newFixture(t)
+	old := runAttach
+	defer func() { runAttach = old }()
+	runAttach = func(argv, environ []string) error {
+		if err := syscall.Kill(os.Getpid(), syscall.SIGQUIT); err != nil {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond) // a quit not caught dumps the goroutines and ends the test binary
+		return nil
+	}
+	short := strings.Fields(f.ok("new", "-C", f.tmp, "do it"))[0]
+	f.ok("attach", short)
+}
+
 // herdrAgents is a Herdr whose every server runs these agents, by pane.
 type herdrAgents map[string]herdr.Agent
 
@@ -675,6 +853,7 @@ func TestAttachToASessionInHerdr(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "herd0001", "prompt": "x"})
 	req, _ := http.NewRequest("POST", f.url+"/api/hook", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+config.ReadToken())
 	req.Header.Set("X-Herdr-Pane", "w1:p2")
 	req.Header.Set("X-Herdr-Socket", socket)
 	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != 200 {
@@ -748,6 +927,14 @@ func TestServiceStatusAndAMissingDaemon(t *testing.T) {
 			t.Errorf("service install gave %d %q", code, errOut)
 		}
 	}
+
+	// A daemon that refuses this hc still runs: installing would replace it all the same.
+	token := f.srv.Token
+	f.srv.Token = "another"
+	if code, _, errOut := f.hc("service", "install"); code != 1 || !strings.Contains(errOut, "A daemon already runs") {
+		t.Errorf("service install over a refusing daemon gave %d %q", code, errOut)
+	}
+	f.srv.Token = token
 
 	listener, _ := net.Listen("tcp", "127.0.0.1:0")
 	free := "http://" + listener.Addr().String()
@@ -876,6 +1063,28 @@ func TestModelAndEffort(t *testing.T) {
 		{"new", "--model", "a b", "x"}, {"schedule", "add", "--at", "08:00", "--model", "-x", "y"}} {
 		if code, _, errOut := f.hc(bad...); code != 1 || errOut == "" {
 			t.Errorf("hc %v: exit %d, %q", bad, code, errOut)
+		}
+	}
+}
+
+// The daemon closes what an older hc left open to the other accounts of the computer.
+func TestServeClosesTheStateToOthers(t *testing.T) {
+	f := newFixture(t)
+	state := config.StateDir()
+	handoffs := filepath.Dir(f.cfg.HandoffPath("x"))
+	for _, dir := range []string{state, handoffs} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.Chmod(dir, 0o755)
+	}
+	if err := os.WriteFile(install.LogPath(), []byte("log"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	closeState(f.cfg)
+	for path, want := range map[string]os.FileMode{state: 0o700, handoffs: 0o700, install.LogPath(): 0o600} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: %v, %v", path, info, err)
 		}
 	}
 }

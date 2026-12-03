@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -58,6 +59,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     parent     TEXT NOT NULL DEFAULT '',
     pinned_at  REAL NOT NULL DEFAULT 0,
     delete_at  REAL NOT NULL DEFAULT 0,
+    seen_at    REAL NOT NULL DEFAULT 0,
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
@@ -115,6 +117,8 @@ CREATE TABLE IF NOT EXISTS schedules (
     timer      INTEGER NOT NULL DEFAULT 0,
     model      TEXT NOT NULL DEFAULT '',
     effort     TEXT NOT NULL DEFAULT '',
+    sender     TEXT NOT NULL DEFAULT '',
+    sender_task TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS devices (
@@ -216,7 +220,9 @@ type Task struct {
 	// PinnedAt is when you pinned the task to the top of the board, as a Unix time. Zero: not pinned.
 	PinnedAt float64 `json:"pinned_at"`
 	// DeleteAt is when the daemon deletes the task, as a Unix time. Zero: it stays.
-	DeleteAt  float64 `json:"delete_at"`
+	DeleteAt float64 `json:"delete_at"`
+	// SeenAt is when you last went into the task's session, as a Unix time. Zero: never.
+	SeenAt    float64 `json:"seen_at"`
 	CreatedAt float64 `json:"created_at"`
 	UpdatedAt float64 `json:"updated_at"`
 }
@@ -243,6 +249,23 @@ type Session struct {
 // Fields names the columns of a task to change, with their new values.
 type Fields map[string]any
 
+// private makes the database file, and the journal SQLite keeps beside it, readable by you only: it holds
+// every prompt and message of the board. SQLite gives the journal the mode of the database.
+func private(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if fh, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+		return fh.Close()
+	}
+	for _, file := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(file, 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 // Store wraps the database. Ad hoc statements go through the embedded *sql.DB.
 type Store struct {
 	*sql.DB
@@ -251,7 +274,7 @@ type Store struct {
 // Open opens the database at path, creating the file and the tables when missing. ":memory:" is for tests.
 func Open(path string) (*Store, error) {
 	if path != ":memory:" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		if err := private(path); err != nil {
 			return nil, err
 		}
 	}
@@ -286,9 +309,12 @@ func Open(path string) (*Store, error) {
 		{"tasks", "parent", "TEXT NOT NULL DEFAULT ''"},
 		{"tasks", "pinned_at", "REAL NOT NULL DEFAULT 0"},
 		{"tasks", "delete_at", "REAL NOT NULL DEFAULT 0"},
+		{"tasks", "seen_at", "REAL NOT NULL DEFAULT 0"},
 		{"schedules", "timer", "INTEGER NOT NULL DEFAULT 0"},
 		{"schedules", "model", "TEXT NOT NULL DEFAULT ''"},
 		{"schedules", "effort", "TEXT NOT NULL DEFAULT ''"},
+		{"schedules", "sender", "TEXT NOT NULL DEFAULT ''"},
+		{"schedules", "sender_task", "TEXT NOT NULL DEFAULT ''"},
 		{"sessions", "socket", "TEXT NOT NULL DEFAULT ''"},
 		{"sessions", "window", "INTEGER NOT NULL DEFAULT 0"},
 		{"sessions", "cost", "REAL NOT NULL DEFAULT 0"},
@@ -354,7 +380,8 @@ func (s *Store) addColumn(table, column, decl string) error {
 // --- tasks ---------------------------------------------------------------------------
 
 const taskColumns = "id, title, prompt, state, cwd, repo, branch, profile, source, ask, ask_kind, last, remote," +
-	" persona, waiting, base, ends_at, model, effort, schedule, hidden, parent, pinned_at, delete_at, created_at, updated_at"
+	" persona, waiting, base, ends_at, model, effort, schedule, hidden, parent, pinned_at, delete_at, seen_at, created_at," +
+	" updated_at"
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -362,7 +389,7 @@ func scanTask(row scanner) (*Task, error) {
 	var t Task
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.State, &t.Cwd, &t.Repo, &t.Branch, &t.Profile, &t.Source,
 		&t.Ask, &t.AskKind, &t.Last, &t.Remote, &t.Persona, &t.Waiting, &t.Base, &t.EndsAt, &t.Model, &t.Effort, &t.Schedule, &t.Hidden, &t.Parent, &t.PinnedAt, &t.DeleteAt,
-		&t.CreatedAt, &t.UpdatedAt)
+		&t.SeenAt, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -424,9 +451,9 @@ func (s *Store) CreateTask(t Task, by string) (*Task, error) {
 		t.Source = "manual"
 	}
 	_, err := s.Exec(
-		"INSERT INTO tasks ("+taskColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		"INSERT INTO tasks ("+taskColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		t.ID, t.Title, t.Prompt, t.State, t.Cwd, t.Repo, t.Branch, t.Profile, t.Source, t.Ask, t.AskKind, t.Last,
-		t.Remote, t.Persona, t.Waiting, t.Base, t.EndsAt, t.Model, t.Effort, t.Schedule, false, t.Parent, 0, 0, now, now,
+		t.Remote, t.Persona, t.Waiting, t.Base, t.EndsAt, t.Model, t.Effort, t.Schedule, false, t.Parent, 0, 0, 0, now, now,
 	)
 	if err != nil {
 		return nil, err
@@ -532,6 +559,13 @@ func (s *Store) PinTask(id string, pinned bool) error {
 	return err
 }
 
+// SeeTask notes that you went into a task's session just now. It leaves updated_at alone: looking at
+// a task is not activity of its own.
+func (s *Store) SeeTask(id string) error {
+	_, err := s.Exec("UPDATE tasks SET seen_at = ? WHERE id = ?", Now(), id)
+	return err
+}
+
 // DeleteTaskAt sets when the daemon deletes a task, as a Unix time, zero to keep it. It leaves
 // updated_at alone: a delete to come is not activity of the task.
 func (s *Store) DeleteTaskAt(id string, at float64) error {
@@ -539,8 +573,28 @@ func (s *Store) DeleteTaskAt(id string, at float64) error {
 	return err
 }
 
-// DeleteTask removes a task with its history and child rows. Its sessions stay, unlinked, and so do
-// the tasks it drove, at the top of the board.
+// Descendants returns the ids of the tasks under a task at any depth: those it drives, those they
+// drive, and so on. Empty when it drives none.
+func (s *Store) Descendants(id string) ([]string, error) {
+	rows, err := s.Query("WITH RECURSIVE under(id) AS (SELECT ?1 UNION SELECT tasks.id FROM tasks JOIN under ON tasks.parent = under.id)"+
+		" SELECT id FROM under WHERE id != ?1", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var kid string
+		if err := rows.Scan(&kid); err != nil {
+			return nil, err
+		}
+		out = append(out, kid)
+	}
+	return out, rows.Err()
+}
+
+// DeleteTask removes one task with its history and child rows. Its sessions stay, unlinked, and the
+// tasks it drove go to the top of the board: the server deletes them first, see Descendants.
 func (s *Store) DeleteTask(id string) error {
 	for _, stmt := range []string{
 		"DELETE FROM history WHERE task_id = ?",

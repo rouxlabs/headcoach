@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"time"
 )
 
 // Device is a phone or a browser paired to reach the board from another machine.
@@ -28,8 +29,21 @@ func (s *Store) PairDevice(name, token string) error {
 	return err
 }
 
+// DeviceIdle is how long a paired device may stay away before it is unpaired: the token of a phone or
+// a browser left behind stops working on its own.
+const DeviceIdle = 90 * 24 * time.Hour
+
+// forgetIdle unpairs the devices not seen for DeviceIdle.
+func (s *Store) forgetIdle() error {
+	_, err := s.Exec("DELETE FROM devices WHERE last_seen < ?", Now()-DeviceIdle.Seconds())
+	return err
+}
+
 // DeviceByToken returns the name of the device that holds this token, or "" when none does.
 func (s *Store) DeviceByToken(token string) (string, error) {
+	if err := s.forgetIdle(); err != nil {
+		return "", err
+	}
 	var name string
 	err := s.QueryRow("SELECT name FROM devices WHERE token_hash = ?", HashToken(token)).Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -46,6 +60,9 @@ func (s *Store) SeeDevice(name string) error {
 
 // Devices lists the paired devices, the last seen first.
 func (s *Store) Devices() ([]Device, error) {
+	if err := s.forgetIdle(); err != nil {
+		return nil, err
+	}
 	rows, err := s.Query("SELECT name, created_at, last_seen FROM devices ORDER BY last_seen DESC, name")
 	if err != nil {
 		return nil, err

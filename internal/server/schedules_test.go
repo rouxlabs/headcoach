@@ -273,3 +273,58 @@ func TestScheduleRunThatCannotOpenLeavesNoTask(t *testing.T) {
 	}
 	eq(t, f.count("tasks"), 0)
 }
+
+// A schedule another agent wrote, or pointed elsewhere, starts each run with that agent's label.
+func TestScheduleRunsCarryTheirSendersLabel(t *testing.T) {
+	f := newFixture(t)
+	f.tmux.known["%2"] = true
+	f.hook("UserPromptSubmit", "s2", obj{"prompt": "coordinate"}, "X-Tmux-Pane", "%2")
+	fromTask := []string{"X-HC-Session", "s2"}
+	add := func(prompt string, headers ...string) string {
+		return f.ok(f.do("POST", "/api/schedules", obj{"prompt": prompt, "at": "08:00"}, headers...)).str("id")
+	}
+	theirs := add("check the logs", fromTask...)
+	yours := add("summarise the commits")
+	moved := add("tidy the branches")
+	paused := add("read the news")
+	f.ok(f.do("PATCH", "/api/schedules/"+moved, obj{"cwd": f.tmp}, "X-HC-Agent", "1"))
+	f.ok(f.do("PATCH", "/api/schedules/"+paused, obj{"enabled": false}, fromTask...))
+	f.ok(f.patch("/api/schedules/"+paused, obj{"enabled": true}))
+	eq(t, []string{f.schedule(theirs).Sender, f.schedule(yours).Sender, f.schedule(moved).Sender, f.schedule(paused).Sender},
+		[]string{"task", "you", "agent", "you"})
+	// A bare slash command has no words to carry the label.
+	if res := f.do("POST", "/api/schedules", obj{"prompt": "/deploy", "at": "08:00"}, fromTask...); res.status != 403 {
+		t.Errorf("bare command: %d %s", res.status, res.raw)
+	}
+	if res := f.do("PATCH", "/api/schedules/"+yours, obj{"prompt": "/deploy"}, fromTask...); res.status != 403 {
+		t.Errorf("bare command: %d %s", res.status, res.raw)
+	}
+	// Nor can it move a bare command of yours elsewhere, where it would run unlabeled.
+	deploy := add("/deploy")
+	if res := f.do("PATCH", "/api/schedules/"+deploy, obj{"cwd": f.tmp}, fromTask...); res.status != 403 {
+		t.Errorf("moved a bare command: %d %s", res.status, res.raw)
+	}
+	f.ok(f.do("PATCH", "/api/schedules/"+deploy, obj{"enabled": false}, fromTask...))
+	f.ok(f.do("DELETE", "/api/schedules/"+deploy, nil))
+
+	if _, err := f.st.Exec("UPDATE schedules SET created_at = ?", float64(monday(-7, 0, 0).Unix())); err != nil {
+		t.Fatal(err)
+	}
+	f.runDue(monday(0, 8, 0))
+	prompts := map[string]string{}
+	for _, id := range []string{theirs, yours, moved, paused} {
+		task, _ := f.st.Task(f.schedule(id).LastTask)
+		if task == nil {
+			t.Fatalf("schedule %s did not run", id)
+		}
+		prompts[id] = task.Prompt
+	}
+	eq(t, []string{prompts[theirs], prompts[yours], prompts[moved], prompts[paused]}, []string{
+		"[from task s2] check the logs", "summarise the commits", "[from an agent] tidy the branches", "read the news",
+	})
+	eq(t, f.sent(f.schedule(theirs).LastTask), []string{"task s2 message [from task s2] check the logs"})
+
+	// Once you write the prompt yourself, the runs are yours again.
+	f.ok(f.patch("/api/schedules/"+theirs, obj{"prompt": "check the logs again"}))
+	eq(t, f.schedule(theirs).Sender, "you")
+}

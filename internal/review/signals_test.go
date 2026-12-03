@@ -82,6 +82,14 @@ func TestSignals(t *testing.T) {
 	if pr := got.PR(""); pr != "https://github.com/o/r/pull/7" {
 		t.Errorf("last PR = %q", pr)
 	}
+	// Without a remote, the board asks GitHub or GitLab only, whatever host a transcript names.
+	other := Signals{PRs: []string{"https://gitlab.com/g/p/-/merge_requests/3", "https://forge.example/o/r/pull/9", "http://github.com/o/r/pull/8"}}
+	if pr := other.PR(""); pr != "https://gitlab.com/g/p/-/merge_requests/3" {
+		t.Errorf("last PR on a public forge = %q", pr)
+	}
+	if pr := other.PR("https://forge.example/o/r"); pr != "https://forge.example/o/r/pull/9" {
+		t.Errorf("PR of a project on its own forge = %q", pr)
+	}
 }
 
 func TestSignalsSkipWhatDidNotRun(t *testing.T) {

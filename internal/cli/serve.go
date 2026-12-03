@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -27,14 +29,30 @@ func cmdServe(e *env, p parsed) error {
 	if err != nil {
 		return err
 	}
+	// hc and the hooks send the token the file holds; the daemon lets in what runs as you without it.
+	// A new one at each start: an old one may have reached a program that held the port meanwhile.
+	token, err := config.NewToken()
+	if err != nil {
+		log.Printf("hc and the hooks cannot read the token, the daemon lets them in as they run as you: %v", err)
+	}
 	_, _ = install.HookScript() // an upgrade may ship a newer hook; a failure here must not stop the daemon
 	st, err := store.Open(cfg.DB)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	closeState(cfg)
 
-	daemon := server.New(cfg, st, &tmux.Client{})
+	tm := &tmux.Client{}
+	if cfg.PrivateTmux {
+		// Sessions already open get the keys of this version, such as the switcher of recent tasks.
+		exe, _ := os.Executable()
+		if err := tm.Configure(cfg.TmuxSocket(), cfg.TmuxConf(), exe); err != nil {
+			log.Printf("the board's tmux keeps its config: %v", err)
+		}
+	}
+	daemon := server.New(cfg, st, tm)
+	daemon.Token, daemon.TokenFile = token, config.TokenPath()
 	handler := daemon.Handler()
 	loopsDone := make(chan struct{})
 	defer close(loopsDone)
@@ -49,7 +67,7 @@ func cmdServe(e *env, p parsed) error {
 		return fmt.Errorf("Cannot listen on %s: %v", addr, err)
 	}
 	// No write timeout: asking about a session takes as long as Claude Code takes to answer.
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ConnContext: server.ConnContext}
 	log.Printf("hc %s serves %s, database %s", version.Version, cfg.URL(), cfg.DB)
 
 	stop := make(chan os.Signal, 1)
@@ -67,6 +85,20 @@ func cmdServe(e *env, p parsed) error {
 		return err
 	}
 	return nil
+}
+
+// closeState makes what the board keeps readable by you only: the state directory, the daemon's log and
+// the handoffs, which an older hc left open to the other accounts of the computer.
+func closeState(cfg *config.Config) {
+	for path, mode := range map[string]os.FileMode{
+		config.StateDir():                  0o700,
+		filepath.Dir(cfg.HandoffPath("x")): 0o700,
+		install.LogPath():                  0o600,
+	} {
+		if err := os.Chmod(path, mode); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("cannot close %s to the other accounts: %v", path, err)
+		}
+	}
 }
 
 // logged prints one line per request.

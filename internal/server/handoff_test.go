@@ -2,6 +2,7 @@ package server
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,6 +22,12 @@ func TestHandoff(t *testing.T) {
 	// init writes the template once, and never over a handoff already there.
 	h = f.ok(f.post("/api/tasks/"+id+"/handoff", nil)).data
 	eq(t, h["text"], handoff.Template)
+	// Only you read it, as the rest of the board's state.
+	for p, want := range map[string]os.FileMode{path: 0o600, filepath.Dir(path): 0o700} {
+		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: %v, %v", p, info, err)
+		}
+	}
 	os.WriteFile(path, []byte(filled), 0o644)
 	h = f.ok(f.post("/api/tasks/"+id+"/handoff", nil)).data
 	eq(t, h["text"], filled)
@@ -46,6 +53,13 @@ func TestReset(t *testing.T) {
 	path := "/api/tasks/" + id + "/reset"
 	f.tmux.screen = idleScreen
 
+	// Another session clears only a task it drives: its /clear carries no label.
+	other := f.ok(f.post("/api/tasks", obj{"title": "other"})).str("id")
+	f.wantError(f.do("POST", path, nil, "X-HC-Task", other), 403)
+	f.wantError(f.do("POST", path, nil, "X-HC-Agent", "1"), 403)
+	f.ok(f.patch("/api/tasks/"+id, obj{"parent": other}))
+	f.wantError(f.do("POST", path, nil, "X-HC-Task", other), 409) // let through, to the handoff check
+
 	// Nothing to start again from: refused, nothing typed.
 	f.wantError(f.post(path, nil), 409)
 	f.ok(f.post("/api/tasks/"+id+"/handoff", nil))
@@ -68,6 +82,10 @@ func TestReset(t *testing.T) {
 		t.Errorf("last = %q", out.str("last"))
 	}
 	eq(t, f.sent(id), []string{"task s1 reset /clear", "hc  message " + brief})
+	// The cleared session comes back in its pane as the same task, where a /clear you type opens a new one.
+	eq(t, f.hook("SessionStart", "s2", obj{"source": "clear"}), id)
+	eq(t, f.hook("SessionStart", "s3", obj{"source": "clear"}), "s3")
+	eq(t, f.task(id).State, "done")
 
 	// No live session: refused.
 	f.hook("SessionEnd", "s1", nil)

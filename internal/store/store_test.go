@@ -1,9 +1,48 @@
 package store
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+// The database holds every prompt and message: only you read it, and so its journal.
+func TestTheDatabaseIsYoursOnly(t *testing.T) {
+	mode := func(path string) os.FileMode {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode().Perm()
+	}
+	dir := filepath.Join(t.TempDir(), "state")
+	path := filepath.Join(dir, "board.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateTask(Task{ID: "task0001", Title: "x"}, "you"); err != nil {
+		t.Fatal(err)
+	}
+	if mode(dir) != 0o700 || mode(path) != 0o600 || mode(path+"-wal") != 0o600 {
+		t.Errorf("modes %v %v %v", mode(dir), mode(path), mode(path+"-wal"))
+	}
+	st.Close()
+	// One an older hc left open to everyone is closed when the board opens it.
+	for _, file := range []string{path, path + "-wal", path + "-shm"} {
+		os.Chmod(file, 0o644)
+	}
+	if st, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, file := range []string{path, path + "-wal", path + "-shm"} {
+		if mode(file) != 0o600 {
+			t.Errorf("%s: %v", filepath.Base(file), mode(file))
+		}
+	}
+}
 
 func TestOpenFillsTheScheduleOfLastRuns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hc.db")
@@ -207,5 +246,36 @@ func TestPinTask(t *testing.T) {
 	}
 	if pinned("first001") != 0 || pinned("second01") != second {
 		t.Error("unpinning the first changed the pins")
+	}
+}
+
+func TestSeeTask(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.CreateTask(Task{ID: "seen0001", Title: "seen"}, "you"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Exec("UPDATE tasks SET updated_at = 1 WHERE id = 'seen0001'"); err != nil {
+		t.Fatal(err)
+	}
+	if task, _ := st.Task("seen0001"); task.SeenAt != 0 {
+		t.Errorf("a new task was seen at %v", task.SeenAt)
+	}
+	before := Now()
+	if err := st.SeeTask("seen0001"); err != nil {
+		t.Fatal(err)
+	}
+	task, err := st.Task("seen0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.SeenAt < before {
+		t.Errorf("seen at %v, before %v", task.SeenAt, before)
+	}
+	if task.UpdatedAt != 1 {
+		t.Errorf("seeing a task counted as activity: updated_at %v", task.UpdatedAt)
 	}
 }

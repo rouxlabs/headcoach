@@ -47,6 +47,9 @@ const (
 g / G           go to the top or the bottom; pgup / pgdn move a page
 a               attach: enter the session in this terminal, Ctrl-] comes back; a sub-agent enters
                 its main session
+tab             recent tasks: the last 10 you entered, the latest first; tab moves, enter, a or the
+                number enters one; inside a session of the board's tmux, Ctrl-\ opens them too, and
+                Ctrl-^ goes straight back to the last one
 enter           open the task: metadata, history, session log
 r               reply to the session; on a question, answer it in its "Type something" option
 q               question: ask about the session without touching it; enter alone gives a summary
@@ -59,7 +62,7 @@ n               new task: its folder (tab lists the folders, a missing one is cr
                 several are configured, then its title; the terminal then drops into the new
                 session, where you type the prompt yourself
 c               copy: a new task in the folder and with the profile of this one; you give its title
-x               delete the task (the Claude session is kept)
+x               delete the task and the tasks under it (the Claude sessions are kept)
 X               delete the task in 10 minutes, without a question; X again keeps it
 v               select: space ticks the task under the cursor, then x deletes, m moves, p parks or h hides
                 every ticked task after one y / n, escape leaves

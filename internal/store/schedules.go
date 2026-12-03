@@ -27,18 +27,22 @@ type Schedule struct {
 	// Timer is the timer, in seconds, of each task the schedule starts. Zero: its runs have none.
 	Timer int `json:"timer"`
 	// Model and Effort are what its runs start Claude Code with. Empty: the profile's own.
-	Model     string  `json:"model"`
-	Effort    string  `json:"effort"`
-	CreatedAt float64 `json:"created_at"`
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
+	// Sender is who last wrote the prompt, or changed what it runs on: you, a task or an agent. Each run
+	// starts with that sender's label. SenderTask is the task, when Sender is task.
+	Sender     string  `json:"sender"`
+	SenderTask string  `json:"sender_task"`
+	CreatedAt  float64 `json:"created_at"`
 }
 
 const scheduleColumns = "id, title, prompt, cwd, profile, at, days, catch_up, enabled, last_run, last_task, last_error," +
-	" timer, model, effort, created_at"
+	" timer, model, effort, sender, sender_task, created_at"
 
 func scanSchedule(row scanner) (*Schedule, error) {
 	var sc Schedule
 	err := row.Scan(&sc.ID, &sc.Title, &sc.Prompt, &sc.Cwd, &sc.Profile, &sc.At, &sc.Days, &sc.CatchUp, &sc.Enabled,
-		&sc.LastRun, &sc.LastTask, &sc.LastError, &sc.Timer, &sc.Model, &sc.Effort, &sc.CreatedAt)
+		&sc.LastRun, &sc.LastTask, &sc.LastError, &sc.Timer, &sc.Model, &sc.Effort, &sc.Sender, &sc.SenderTask, &sc.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -51,9 +55,9 @@ func scanSchedule(row scanner) (*Schedule, error) {
 // CreateSchedule inserts a schedule. Its creation time is now: no run before it is ever due.
 func (s *Store) CreateSchedule(sc Schedule) (*Schedule, error) {
 	sc.CreatedAt = Now()
-	_, err := s.Exec("INSERT INTO schedules ("+scheduleColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+	_, err := s.Exec("INSERT INTO schedules ("+scheduleColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		sc.ID, sc.Title, sc.Prompt, sc.Cwd, sc.Profile, sc.At, sc.Days, sc.CatchUp, sc.Enabled,
-		sc.LastRun, sc.LastTask, sc.LastError, sc.Timer, sc.Model, sc.Effort, sc.CreatedAt)
+		sc.LastRun, sc.LastTask, sc.LastError, sc.Timer, sc.Model, sc.Effort, sc.Sender, sc.SenderTask, sc.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +120,7 @@ func (s *Store) ResolveSchedule(prefix string) (*Schedule, error) {
 var scheduleFields = map[string]bool{
 	"title": true, "prompt": true, "cwd": true, "profile": true, "at": true, "days": true, "catch_up": true,
 	"enabled": true, "last_run": true, "last_task": true, "last_error": true, "timer": true,
-	"model": true, "effort": true,
+	"model": true, "effort": true, "sender": true, "sender_task": true,
 }
 
 // UpdateSchedule changes some columns of a schedule.

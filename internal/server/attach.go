@@ -59,11 +59,8 @@ func (s *Server) attachTask(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, fail(426, "Open this address as a WebSocket"))
 		return
 	}
-	// A device paired from another machine stays paired only as long as hc devices keeps it.
-	token := ""
-	if c, err := r.Cookie(deviceCookie); err == nil && remote(r) {
-		token = c.Value
-	}
+	// A paired device stays in only as long as hc devices keeps it.
+	token, _ := r.Context().Value(deviceToken{}).(string)
 
 	size := attachSize(r)
 	conn, err := websocket.Accept(w, r, nil) // checks the Origin, and answers the client itself on failure
@@ -211,9 +208,12 @@ func (s *Server) attachCommand(r *http.Request) ([]string, bool, error) {
 	case !view.Live:
 		return nil, false, fail(409, "The session is not running: start it first")
 	case view.Tmux == "herdr":
-		return view.Attach, true, nil
+		return view.Attach, true, s.st.SeeTask(task.ID)
 	case len(view.Attach) == 0:
 		return nil, false, fail(409, "The session runs in your own tmux: enter it from the computer")
+	}
+	if err := s.st.SeeTask(task.ID); err != nil {
+		return nil, false, err
 	}
 	// Without the Ctrl-] hint a terminal gets: the client has its own way out, a key of the app.
 	return tmux.AttachQuiet(view.Pane, s.cfg.TmuxSocket()), false, nil

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -24,6 +25,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/herdr"
 	"github.com/rouxlabs/headcoach/internal/install"
 	"github.com/rouxlabs/headcoach/internal/limits"
+	"github.com/rouxlabs/headcoach/internal/sh"
 	"github.com/rouxlabs/headcoach/internal/store"
 	"github.com/rouxlabs/headcoach/internal/tmux"
 	"github.com/rouxlabs/headcoach/internal/transcript"
@@ -81,14 +83,30 @@ var (
 	runHerdrAttach = func(argv []string) error {
 		return herdr.NewAttach(argv).Run()
 	}
-	openBrowser = func(url string) {
+	openBrowser = func(url string) error {
 		opener := "xdg-open"
 		if runtime.GOOS == "darwin" {
 			opener = "open"
 		}
-		_ = exec.Command(opener, url).Start() // no browser is not worth an error: the address is printed
+		return exec.Command(opener, url).Start()
+	}
+	// inWSL tells whether hc runs in WSL, where the browser is a Windows program the daemon cannot place.
+	inWSL = func() bool {
+		if os.Getenv("WSL_DISTRO_NAME") != "" {
+			return true
+		}
+		raw, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+		return strings.Contains(strings.ToLower(string(raw)), "microsoft")
 	}
 	runTUI = tui.Run
+	// runSwitch shows the switcher of recent tasks, and returns the task picked: nil when it was closed.
+	runSwitch = tui.Switch
+	// replaceClient hands a tmux client over to a command.
+	replaceClient = tmux.ReplaceClient
+	// switchClient moves a tmux client to the session of a pane.
+	switchClient = tmux.SwitchClient
+	// tellClient shows a line at the bottom of a tmux client.
+	tellClient = tmux.Tell
 )
 
 var commands []command
@@ -119,15 +137,19 @@ func init() {
 			{name: "effort", value: true, help: "effort level: " + efforts + " (default: the profile's)"},
 			{name: "parent", value: true, help: "the task that drives this one; self is the task of the session hc runs in"},
 		}},
-		{name: "link", args: task + " <parent>", help: "put a task under the one that drives it; self is the task of the session hc runs in", min: 2, max: 2, run: cmdLink},
+		{name: "link", args: task + " <parent>", help: "put a task under the one that drives it; self is the task of the session hc runs in; from a session, only its own task or one it drives", min: 2, max: 2, run: cmdLink},
 		{name: "unlink", args: task, help: "take a task from under its parent", min: 1, max: 1, run: cmdUnlink},
 		{name: "handoff", args: "[init | path] [" + task + "]", help: "print a task's handoff file; init writes the template, path prints where it goes (default: self)", max: 2, run: cmdHandoff, flags: []flag{jsonFlag}},
-		{name: "reset", args: task, help: "clear a task's context between two turns, and point the fresh one at its handoff", min: 1, max: 1, run: cmdReset},
+		{name: "reset", args: task, help: "clear a task's context between two turns, and point the fresh one at its handoff; from a session, only its own task or one it drives", min: 1, max: 1, run: cmdReset},
 		{name: "team", args: "[" + task + "]", help: "a coordinator's view: the tasks it drives, where each stands, and what waits on you (default: self)", max: 1, run: cmdTeam, flags: []flag{jsonFlag}},
 		{name: "inbox", args: "[" + task + "]", help: "what a task heard from the tasks it drives, and what waits to be said (default: self)", max: 1, run: cmdInbox, flags: []flag{jsonFlag}},
 		{name: "review", help: "list the tasks in Review, the one waiting longest first, with their change", run: cmdReview, flags: []flag{jsonFlag}},
 		{name: "start", args: task, help: "start or resume a task in a new tmux window", min: 1, max: 1, run: cmdStart},
 		{name: "attach", args: task, help: "enter a task's session from this terminal; Ctrl-] comes back", min: 1, max: 1, run: cmdAttach},
+		{name: "switch", help: "pick one of the last 10 tasks you entered, the latest first, and enter it; Ctrl-\\ opens it inside a session", run: cmdSwitch, flags: []flag{
+			{name: "popup", help: "in a tmux popup: the terminal around it enters the task"},
+			{name: "last", help: "from a tmux key: the terminal it came from goes straight back to the last task, as Ctrl-^ does"},
+		}},
 		{name: "ask", args: task + " [question]...", help: "ask about a task without touching its session; no question means a summary", min: 1, max: -1, run: cmdAsk},
 		{name: "reply", args: task + " <text>...", help: "send a message to a task's session, or the answer to its question; from a session, it names its sender", min: 2, max: -1, run: cmdReply},
 		{name: "timer", args: task + " <duration|off>", help: "close a task once this long has passed from now, e.g. 10m; off removes its timer", min: 2, max: 2, run: cmdTimer},
@@ -136,8 +158,8 @@ func init() {
 		{name: "unpin", args: task, help: "take a task's pin off", min: 1, max: 1, run: cmdUnpin},
 		{name: "adopt", args: task, help: "move a session from your tmux into the board's own tmux", min: 1, max: 1, run: cmdAdopt},
 		{name: "screen", args: task, help: "print what a task's terminal is showing", min: 1, max: 1, run: cmdScreen},
-		{name: "keys", args: task + " <key>...", help: "press keys in a task's terminal to answer a dialog, e.g. Down Enter", min: 2, max: -1, run: cmdKeys},
-		{name: "rm", args: task, help: "delete a task from the board (the Claude session is kept)", min: 1, max: 1, run: cmdRm},
+		{name: "keys", args: task + " <key>...", help: "press keys in a task's terminal to answer a dialog, e.g. Down Enter; from a session, only in the tasks it drives", min: 2, max: -1, run: cmdKeys},
+		{name: "rm", args: task, help: "delete a task and the tasks under it from the board (the Claude sessions are kept)", min: 1, max: 1, run: cmdRm},
 		{name: "schedule", args: "[ls | add <prompt>... | run|pause|resume|rm <schedule> | timer <schedule> <duration|off> | model|effort <schedule> <value|default>]", max: -1, run: cmdSchedule,
 			help: "tasks that start themselves at a time of day, or on a cron line", flags: []flag{
 				{name: "at", value: true, help: "add: time of day, HH:MM"},
@@ -841,8 +863,79 @@ func cmdReply(e *env, p parsed) error {
 	return nil
 }
 
-func cmdAttach(e *env, p parsed) error {
-	t, err := e.client.Task(p.args[0])
+func cmdAttach(e *env, p parsed) error { return enter(e, p.args[0]) }
+
+// cmdSwitch opens the switcher of recent tasks, then enters the task picked. In a popup over a session
+// of the board's tmux, the terminal the key came from, named in HC_CLIENT, leaves that session for the
+// task. With --last, that terminal goes straight back to the task entered before, without the switcher.
+func cmdSwitch(e *env, p parsed) error {
+	client := os.Getenv("HC_CLIENT")
+	popup, last := p.has("popup"), p.has("last")
+	if (popup || last) && client == "" {
+		return errors.New("hc switch --popup and --last run from Ctrl-\\ and Ctrl-^ inside a session of the board's tmux; use hc switch")
+	}
+	var t *api.Task
+	if last {
+		board, err := e.client.Board()
+		if err == nil {
+			if t = tui.Previous(board.Tasks, os.Getenv("HC_TASK")); t == nil {
+				err = errors.New("no task entered before this one")
+			}
+		}
+		if err != nil {
+			// Said where the key was pressed: tmux would show the error in a pane of its own.
+			if tellClient(client, "hc: "+err.Error()) != nil {
+				return err
+			}
+			return nil
+		}
+	} else {
+		cfg, err := config.Load("")
+		if err != nil {
+			return err
+		}
+		if t, err = runSwitch(e.client, cfg.Theme, os.Getenv("HC_TASK")); err != nil || t == nil {
+			return err
+		}
+		if !popup {
+			return enter(e, t.ID)
+		}
+	}
+	// In the board's tmux, as the session the key came from: the terminal moves to the task's session,
+	// as tmux moves between sessions. Anywhere else, a new attach takes the terminal over, and the one
+	// before waits under it until Ctrl-].
+	fresh, err := e.client.Task(t.ID)
+	if err != nil {
+		return err
+	}
+	if fresh.Live && fresh.Tmux == "hc" && fresh.Pane != "" {
+		if _, err := e.client.Enter(fresh); err != nil { // notes it as entered
+			return err
+		}
+		return switchClient(client, fresh.Pane)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// It writes to the terminal, not to what tmux wrote to: the board reads that through a pipe, which
+	// holds a screen back. Read and write, so that what asks the terminal a question reads its answer,
+	// rather than leave it typed into the session. /bin/sh reads it whatever your shell.
+	return replaceClient(client, "/bin/sh -c "+sh.Quote("exec "+sh.Quote(exe)+" attach "+t.ID+" 1<>/dev/tty"))
+}
+
+// enter takes this terminal into a task's session, wherever it runs, starting it when needed.
+func enter(e *env, id string) error {
+	// Ctrl-\ pressed again while a switch hands the terminal over is no reason to die: it is caught and
+	// dropped. Caught, not ignored, so that what runs next still gets it.
+	quits := make(chan os.Signal, 1)
+	signal.Notify(quits, syscall.SIGQUIT)
+	defer func() { signal.Stop(quits); close(quits) }()
+	go func() {
+		for range quits {
+		}
+	}()
+	t, err := e.client.Task(id)
 	if err != nil {
 		return err
 	}
@@ -915,18 +1008,42 @@ func cmdKeys(e *env, p parsed) error {
 
 func cmdRm(e *env, p parsed) error {
 	var out struct {
-		Deleted string `json:"deleted"`
+		Deleted  string   `json:"deleted"`
+		Children []string `json:"children"`
 	}
 	if err := e.client.Call("DELETE", "/api/tasks/"+p.args[0], nil, &out); err != nil {
 		return err
 	}
-	e.printf("deleted %s\n", board.Short(out.Deleted))
+	e.printf("deleted %s", board.Short(out.Deleted))
+	if n := len(out.Children); n > 0 {
+		e.printf(" with %s under it", format.Counted(n, "task"))
+	}
+	e.printf("\n")
 	return nil
 }
 
+// cmdOpen opens the web board. A browser that runs as you gets in as it is: no code goes on the
+// opener's command line, where another account of the computer could read it and pair first. In WSL,
+// the daemon cannot place the Windows browser: the address carries a code that pairs it, once.
 func cmdOpen(e *env, p parsed) error {
-	openBrowser(e.client.URL)
-	e.printf("%s\n", e.client.URL)
+	wsl := inWSL()
+	if !wsl && openBrowser(e.client.URL) == nil {
+		e.printf("%s\n", e.client.URL)
+		return nil
+	}
+	var out struct {
+		Code string `json:"code"`
+	}
+	if err := e.client.Call("POST", "/api/pair/code", map[string]any{"name": "browser", "login": true}, &out); err != nil {
+		return err
+	}
+	login := e.client.URL + "/#login=" + out.Code
+	if wsl && openBrowser(login) == nil {
+		e.printf("%s\n", e.client.URL)
+		return nil
+	}
+	// No browser here: the address logs in the one you open it in.
+	e.printf("Open this address within a minute to log in: %s\n", login)
 	return nil
 }
 
@@ -996,6 +1113,9 @@ func cmdConfig(e *env, p parsed) error {
 // runningVersion asks the daemon for its version. Empty when nothing answers.
 func runningVersion(c *client.Client) string {
 	meta, err := c.Meta()
+	if refused := (client.Refused{}); errors.As(err, &refused) {
+		return "unknown" // it answered: a daemon runs, though it refuses this hc
+	}
 	if err != nil {
 		return ""
 	}

@@ -34,6 +34,16 @@ func TestHookStoresTheHerdrPane(t *testing.T) {
 	eq(t, []string{f.session("s1").HerdrPane, f.session("s2").HerdrPane}, []string{"w1:p2", ""})
 }
 
+func TestHookInTmuxIgnoresTheHerdrPaneTmuxWasStartedFrom(t *testing.T) {
+	f := newPrivate(t)
+	socket := filepath.Join(f.tmp, "herdr.sock")
+	f.herdr.agents[socket] = map[string]herdr.Agent{"w1:p2": {Cwd: "/w/repo"}}
+	f.hook("SessionStart", "s1", obj{"cwd": "/w/repo"}, "X-Tmux-Pane", "%0", "X-Tmux-Socket", f.cfg.TmuxSocket(),
+		"X-Herdr-Pane", "w1:p2", "X-Herdr-Socket", socket)
+	sess := f.session("s1")
+	eq(t, []string{sess.Pane, sess.HerdrPane, sess.HerdrSocket}, []string{"%0", "", ""})
+}
+
 func TestReplyGoesToTheHerdrPane(t *testing.T) {
 	f := newFixture(t)
 	id, socket := f.inHerdr()
@@ -141,6 +151,21 @@ func TestAMovedPaneWithoutSessionIdIsFoundByItsDirectory(t *testing.T) {
 	f.ok(f.patch(path, obj{"state": "parked"}))
 	f.wantError(f.patch(path, obj{"state": "running"}), 409)
 	eq(t, []int{len(f.herdr.prompted), len(f.tmux.sessions)}, []int{1, 0})
+}
+
+func TestTheListSaysWhereEachSessionRuns(t *testing.T) {
+	f := newPrivate(t)
+	herdrID, _ := f.inHerdr()
+	f.tmux.known["%1"] = true
+	ownID := f.hook("UserPromptSubmit", "s2", obj{"prompt": "hi"})
+	f.tmux.privateKnown["%0"] = true
+	boardID := f.hook("UserPromptSubmit", "s3", obj{"prompt": "hi"}, "X-Tmux-Pane", "%0", "X-Tmux-Socket", f.cfg.TmuxSocket())
+	closedID := f.hook("UserPromptSubmit", "s4", obj{"prompt": "hi"}, "X-Tmux-Pane", "%9")
+	where := map[string]any{}
+	for _, task := range f.ok(f.get("/api/tasks")).data["tasks"].([]any) {
+		where[task.(obj)["id"].(string)] = task.(obj)["tmux"]
+	}
+	eq(t, []any{where[herdrID], where[ownID], where[boardID], where[closedID]}, []any{"herdr", "own", "hc", ""})
 }
 
 func TestAttachGoesThroughHerdrUnlessTmuxHasTheSession(t *testing.T) {

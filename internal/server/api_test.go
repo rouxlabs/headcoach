@@ -10,6 +10,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/rouxlabs/headcoach/internal/config"
 	"github.com/rouxlabs/headcoach/internal/store"
 	"github.com/rouxlabs/headcoach/internal/tmux"
 	"github.com/rouxlabs/headcoach/internal/transcript"
@@ -38,11 +39,13 @@ func TestMeta(t *testing.T) {
 	eq(t, states, []string{"backlog", "running", "needs", "review", "parked", "done"})
 	eq(t, meta["profiles"], []any{"team", "personal"})
 	eq(t, dirs, []string{f.tmp, filepath.Join(f.tmp, "roots", "group", "repo-b"), filepath.Join(f.tmp, "roots", "repo-a")})
-	if !sort.StringsAreSorted(dirs) || meta["tmux"] != true || meta["version"] == "" || meta["private_tmux"] != false {
+	if !sort.StringsAreSorted(dirs) || meta["tmux"] != true || meta["version"] == "" || meta["private_tmux"] != false || meta["theme"] != "terminal" {
 		t.Errorf("meta = %v", meta)
 	}
 	f.tmux.available = false
 	eq(t, f.get("/api/meta").data["tmux"], false)
+	f.cfg.Theme = "nord"
+	eq(t, f.get("/api/meta").data["theme"], "nord")
 }
 
 func TestIndexPage(t *testing.T) {
@@ -145,7 +148,7 @@ func TestCreateTaskWithStart(t *testing.T) {
 	eq(t, len(f.tmux.windows), 1)
 	win := f.tmux.windows[0]
 	eq(t, shellWords(t, win.Command), []string{"claude-team", "--session-id", id, "--", "do the thing"})
-	eq(t, win.Env, []string{"HC_TASK=" + id, "HC_URL=http://127.0.0.1:7337", "HC_HANDOFF=" + f.cfg.HandoffPath(id)})
+	eq(t, win.Env, []string{"HC_TASK=" + id, "HC_URL=http://127.0.0.1:7337", "HC_STATE_DIR=" + config.StateDir(), "HC_HANDOFF=" + f.cfg.HandoffPath(id)})
 	eq(t, []string{win.Cwd, win.Name, win.Session}, []string{f.tmp, id[:8] + "-do-the-thing", "main"})
 	eq(t, f.history(id), []string{"backlog you", "running you"})
 	short, _ := os.ReadFile(filepath.Join(f.cfg.SessionsDir(), id))
@@ -239,7 +242,7 @@ func TestPrefixResolution(t *testing.T) {
 		f.wantError(f.post("/api/tasks/zzzz/"+action, obj{"text": "x"}), 404)
 	}
 	eq(t, f.task("aaaa1111-x").Title, "aaaa1111-x")
-	eq(t, f.do("DELETE", "/api/tasks/bbbb3", nil).data, obj{"deleted": "bbbb3333-x"})
+	eq(t, f.do("DELETE", "/api/tasks/bbbb3", nil).data, obj{"deleted": "bbbb3333-x", "children": []any{}})
 	eq(t, f.count("tasks"), 4)
 }
 
@@ -334,6 +337,13 @@ func TestHookNamesTheWindowOnce(t *testing.T) {
 	f.hook("UserPromptSubmit", sid, obj{"prompt": "look at PROJ-42 please"}, "X-Tmux-Pane", "%9")
 	f.hook("UserPromptSubmit", sid, obj{"prompt": "look at PROJ-42 please"}, "X-Tmux-Pane", "%9")
 	eq(t, f.tmux.renamed, []string{"%9|0a1b2c3d-PROJ-42"})
+
+	// A /clear you type opens a new task, and its first prompt names the window again.
+	const next = "1b2c3d4e-0000-4000-8000-000000000002"
+	f.hook("SessionStart", next, obj{"source": "clear"}, "X-Tmux-Pane", "%9")
+	f.hook("UserPromptSubmit", next, obj{"prompt": "write the docs"}, "X-Tmux-Pane", "%9")
+	f.hook("UserPromptSubmit", next, obj{"prompt": "and the tests"}, "X-Tmux-Pane", "%9")
+	eq(t, f.tmux.renamed, []string{"%9|0a1b2c3d-PROJ-42", "%9|1b2c3d4e-cleared-session", "%9|1b2c3d4e-write-the-docs"})
 }
 
 func TestReply(t *testing.T) {
@@ -430,9 +440,13 @@ func TestReplyToAClosedTaskResumesItInANewWindow(t *testing.T) {
 func TestFocus(t *testing.T) {
 	f := newFixture(t)
 	id := f.live()
+	eq(t, f.task(id).SeenAt, 0.0)
 	f.ok(f.post("/api/tasks/"+id+"/focus", nil))
 	eq(t, f.tmux.focused, []string{"%1"})
 	eq(t, len(f.tmux.windows), 0)
+	if f.task(id).SeenAt == 0 {
+		t.Error("a task you went into is not seen")
+	}
 	// A closed task gets a window first.
 	f.hook("SessionEnd", "s1", nil)
 	delete(f.tmux.known, "%1")
@@ -469,7 +483,7 @@ func TestDelete(t *testing.T) {
 	f := newFixture(t)
 	id := f.live()
 	f.hook("SubagentStart", "s1", obj{"agent_id": "a1", "agent_type": "Explore"})
-	eq(t, f.do("DELETE", "/api/tasks/"+id, nil).data, obj{"deleted": id})
+	eq(t, f.do("DELETE", "/api/tasks/"+id, nil).data, obj{"deleted": id, "children": []any{}})
 	eq(t, []int{f.count("tasks"), f.count("history"), f.count("agents")}, []int{0, 0, 0})
 	eq(t, f.session("s1").TaskID, "")
 	f.wantError(f.get("/api/tasks/"+id), 404)
@@ -556,6 +570,23 @@ func TestPinATaskToTheTop(t *testing.T) {
 	eq(t, f.ok(f.patch("/api/tasks/t-pin", obj{"pinned": false})).data["pinned"], false)
 	eq(t, f.task("t-pin").PinnedAt, 0.0)
 	eq(t, f.task("t-pin").UpdatedAt, before)
+}
+
+func TestSeeATask(t *testing.T) {
+	f := newFixture(t)
+	f.st.CreateTask(store.Task{ID: "t-seen", Title: "seen"}, "you")
+	f.st.Exec("UPDATE tasks SET updated_at = updated_at - 600")
+	before := f.task("t-seen").UpdatedAt
+
+	f.wantError(f.patch("/api/tasks/t-seen", obj{"seen": false}), 400)
+	eq(t, f.task("t-seen").SeenAt, 0.0)
+
+	// Going into a task is not activity: the task keeps how long it has been idle.
+	got := f.ok(f.patch("/api/tasks/t-seen", obj{"seen": true})).data
+	if got["seen_at"].(float64) == 0 {
+		t.Errorf("not seen: %v", got["seen_at"])
+	}
+	eq(t, f.task("t-seen").UpdatedAt, before)
 }
 
 func TestReconcileClosesSessionsWhosePaneDisappeared(t *testing.T) {
@@ -873,7 +904,7 @@ func TestStartOpensASessionInTheBoardServer(t *testing.T) {
 	eq(t, len(f.tmux.sessions), 1)
 	sess := f.tmux.sessions[0]
 	eq(t, []string{sess.Socket, sess.Conf, sess.Name}, []string{socket, filepath.Join(f.tmp, "state", "tmux.conf"), id[:8] + "-do-the-thing"})
-	eq(t, sess.Env, []string{"HC_TASK=" + id, "HC_URL=http://127.0.0.1:7337", "HC_HANDOFF=" + f.cfg.HandoffPath(id)})
+	eq(t, sess.Env, []string{"HC_TASK=" + id, "HC_URL=http://127.0.0.1:7337", "HC_STATE_DIR=" + config.StateDir(), "HC_HANDOFF=" + f.cfg.HandoffPath(id)})
 	eq(t, []any{task.data["live"], task.data["state"]}, []any{true, "running"})
 	var attach []any
 	for _, word := range tmux.AttachCommand("%0", socket) {

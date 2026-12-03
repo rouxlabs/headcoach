@@ -4,6 +4,53 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-30
+
+Only you reach your board now. Another account on the computer, another website or a proxy to the port needs a pairing, and a session can no longer act on a task it does not drive: its keys, slash commands and resets go only to the tasks under it. Nothing to do after `hc update`; a browser the board cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`. The board's files are readable by you only, and agents' text can no longer rewrite your terminal.
+
+### Changed
+
+- the daemon lets in only the programs that run as you, the token or a paired device: `hc`, the hooks and the status line send the token the daemon writes in `~/.local/state/headcoach/token`, readable by you only; before, another account on the computer, or a proxy to the port, reached the board without pairing. Nothing to do after `hc update`: an `hc` or a hook without the token still works. A browser the daemon cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`, and shows in `hc devices` as `browser`
+- from a session, `hc reply` sends a slash command, such as `/clear` or `/deploy now`, only to the tasks that session drives: it would run as if you typed it, label or not; `/compact` still goes to any session, and `hc new` and a schedule take a command followed by words, which carry the label
+- a schedule that another session adds or changes starts each run with that session's label, as `hc new` does, so the run never takes the prompt for your words
+- `hc keys` from inside a session works only on the tasks that session drives, at any depth: keys carry no label and could answer another session's permission prompt; `hc reply` still goes between any two tasks, and your own keys go anywhere. From a session, `hc reset`, `hc link` and `hc unlink` act only on its own task or one it drives
+- `hc ask` runs Claude Code with no tools and no MCP server: a transcript may hold text written to steer an agent; a Claude Code too old for that says to run `claude update`
+- `hc ls`, `hc show`, the terminal board and the other commands drop the control characters of titles and of what agents wrote, which could rewrite your terminal or set its clipboard; newlines and tabs stay
+- `hc reply`, and the updates a coordinator gets from its tasks, type no control character into a session: one could end the paste early and send the rest as keys
+- the board's state, `~/.local/state/headcoach`, its database, log and handoffs are readable by you only; the daemon closes them when it starts, they were open to the other accounts of the computer
+- no other website can show the web board inside its own page to lure a click, and the board loads no image from another site, such as one an agent's markdown names
+- a paired device that does not reach the board for 90 days is unpaired on its own: a phone you use keeps working, the token of one left in a drawer stops
+- the review queue asks `gh` or `glab` only about a pull request of the task's own remote, or, without a remote, one on github.com or gitlab.com: a link in a transcript could send them to any host
+
+## [1.3.0] - 2026-11-28
+
+Go back to a session you were in with one key: inside a session, `Ctrl-^` jumps to the last one and `Ctrl-\` lists the last ten, and `tab` lists them on the board. A `/clear` now starts a fresh task, deleting a task takes the tasks it drives along, and the web board shows where each session runs and takes the terminal board's themes.
+
+### Added
+
+- the web board marks where a live session runs, `hc` for the board's tmux, `tmux` for yours or `herdr`, on its card, its list row and its panel
+- the web board shows the profile of a task as a pill of its own and in the task panel, and its repo in bold
+- the web board takes the themes of the terminal board: it starts with the one `theme` sets, and its Theme menu picks another for that browser
+- `tab` on the board, or `Ctrl-\` inside a session of the board's tmux, lists the last 10 tasks you entered, the latest first, and `enter`, `a` or the number of one goes back to it; `Ctrl-^` inside a session goes straight back to the last one, the way `Ctrl-Tab` goes back to a browser tab; `hc switch` lists them from any terminal
+
+### Changed
+
+- a `/clear` you type closes the task as `Done` and starts a new one in `Backlog`, named by its first prompt: the board used to keep the old card, its title and its state, for an empty session; `hc reset` and a compaction still keep the task, and a session in a Herdr pane now keeps it across a compaction too
+- a window too narrow for six columns, but wider than a phone, scrolls the web board's columns sideways instead of stacking them, so each stays a drop target
+- deleting a task deletes the tasks it drives too, at any depth: `x` and the web board's Delete say how many go with it, `hc rm` prints it, and `X` takes them along when its 10 minutes are up; they used to stay on the board, at the top
+
+### Fixed
+
+- sessions in the board's tmux no longer inherit the environment of the terminal that first started it, such as the `HERDR_*`, `DIRENV_*` and `CLAUDE_*` variables of a Claude Code session in a Herdr pane, and a server already started that way is cleaned before the next session opens
+- a session in tmux is no longer recorded with the Herdr pane that tmux was started from, where a reply could land once its tmux pane closed
+- the `Needs you` label in the web task panel was orange on orange
+- the terminal of a question in the web task panel showed its first lines, it now shows its last ones unless you scrolled up in it
+- the web board scrolled under an open task panel on a wide screen
+
+## [1.2.0] - 2026-11-26
+
+Sessions you start in a [Herdr](https://herdr.dev) pane now show on the board, and you answer them from the board or your phone like any other. The web board also fits a phone, and headcoach has a website: [headcoach.rouxlabs.dev](https://headcoach.rouxlabs.dev).
+
 ### Added
 
 - a session you run in a Herdr pane takes `hc reply` and `hc keys` there, through `herdr agent prompt` and `herdr agent send-keys`, `a`, `hc attach` and the phone enter it with `herdr agent attach`, and the board never resumes it while Herdr runs it: a reply used to start a second `claude` on the same conversation in the board's tmux
@@ -63,7 +110,10 @@ The first public release of headcoach. `hc` puts every Claude Code session on on
 - `hc update`, or `u` on the board, installs the latest release, checked against its `SHA256SUMS`
 - four themes: `terminal`, `bright`, `nord` and `k9s`
 
-[Unreleased]: https://github.com/rouxlabs/headcoach/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/rouxlabs/headcoach/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/rouxlabs/headcoach/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/rouxlabs/headcoach/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/rouxlabs/headcoach/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/rouxlabs/headcoach/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/rouxlabs/headcoach/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/rouxlabs/headcoach/releases/tag/v1.0.0

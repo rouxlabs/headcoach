@@ -67,7 +67,9 @@ func (a *attached) dial(query, cookie string, header ...string) error {
 	defer cancel()
 	url := "ws://" + a.srv.Listener.Addr().String()
 	opts := &websocket.DialOptions{HTTPHeader: http.Header{}}
-	if cookie != "" {
+	if cookie == "" {
+		opts.HTTPHeader.Set("Authorization", "Bearer "+testToken)
+	} else {
 		_, port, _ := net.SplitHostPort(a.srv.Listener.Addr().String())
 		url = "ws://board.example.ts.net:" + port
 		opts.HTTPHeader.Set("Cookie", cookie)
@@ -184,6 +186,14 @@ func TestAttachStreamsTheTerminalBothWays(t *testing.T) {
 	var closed websocket.CloseError
 	if errors.As(err, &closed) {
 		eq(t, closed.Reason, "Detached")
+	}
+}
+
+func TestAttachSeesTheTask(t *testing.T) {
+	a := attach(t, "")
+	a.mustSee("24 80")
+	if a.f.task(a.id).SeenAt == 0 {
+		t.Error("a task entered from a phone is not seen")
 	}
 }
 
@@ -351,5 +361,6 @@ func TestAttachNeedsALiveSessionInTheBoardsTmux(t *testing.T) {
 func TestAttachFromAnotherMachineNeedsAPairedDevice(t *testing.T) {
 	f := newPrivate(t)
 	id := f.newTask(obj{"start": true}).str("id")
-	f.wantError(f.do("GET", "/api/tasks/"+id+"/attach", nil, "Host", "box.example.ts.net", "RemoteAddr", "100.64.0.9:50000"), 401)
+	f.wantError(f.do("GET", "/api/tasks/"+id+"/attach", nil, "Host", "box.example.ts.net", "RemoteAddr", "100.64.0.9:50000",
+		"Authorization", ""), 401)
 }

@@ -3,6 +3,8 @@ package install
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rouxlabs/headcoach/internal/config"
 )
 
 // isolate points every path the installer touches into a temporary directory.
@@ -361,5 +365,73 @@ func TestUnsupportedPlatform(t *testing.T) {
 	}
 	if _, err := ServiceInstall(); err == nil {
 		t.Error("a service was installed without a service manager")
+	}
+}
+
+// The scripts prove the event comes from you with the daemon's token, read by curl from its file: never
+// on a command line, where anyone on the computer could read it. With HC_STATE_DIR unset, they look where
+// hc does.
+func TestScriptsSendTheTokenFromItsFile(t *testing.T) {
+	tmp := isolate(t)
+	if _, err := HookScript(); err != nil {
+		t.Fatal(err)
+	}
+	// The token file of HC_STATE_DIR, of XDG_STATE_HOME, and none: the event still goes, without the token.
+	for _, stateDir := range []string{filepath.Join(tmp, "default-state"), "", "none"} {
+		if stateDir == "" {
+			t.Setenv("HC_STATE_DIR", "")
+			t.Setenv("XDG_STATE_HOME", filepath.Join(tmp, "xdg-state"))
+		}
+		token, err := config.NewToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stateDir == "none" {
+			t.Setenv("XDG_STATE_HOME", filepath.Join(tmp, "no-state"))
+			token = ""
+		}
+		got := make(chan string, 2)
+		daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got <- r.URL.Path + " " + r.Header.Get("Authorization")
+		}))
+		for _, name := range []string{"hc-hook.sh", "hc-status.sh"} {
+			cmd := exec.Command(filepath.Join(tmp, "default-data", name))
+			cmd.Stdin = strings.NewReader("{}")
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + tmp, "HC_URL=" + daemon.URL}
+			for _, kv := range []string{"HC_STATE_DIR", "XDG_STATE_HOME"} {
+				cmd.Env = append(cmd.Env, kv+"="+os.Getenv(kv))
+			}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v: %s", name, err, out)
+			}
+			select {
+			case line := <-got:
+				want := " Bearer " + token
+				if token == "" {
+					want = " "
+				}
+				if !strings.HasSuffix(line, want) {
+					t.Errorf("%s sent %q", name, line)
+				}
+			case <-time.After(5 * time.Second):
+				t.Errorf("%s sent nothing", name)
+			}
+		}
+		daemon.Close()
+	}
+
+	// What curl is given names the file, not the token.
+	args := filepath.Join(tmp, "args")
+	write(t, filepath.Join(tmp, "bin", "curl"), "#!/bin/sh\nprintf '%s\\n' \"$@\" > "+args+"\n")
+	os.Chmod(filepath.Join(tmp, "bin", "curl"), 0o755)
+	cmd := exec.Command(filepath.Join(tmp, "default-data", "hc-hook.sh"))
+	cmd.Stdin = strings.NewReader("{}")
+	state := filepath.Join(tmp, "default-state")
+	cmd.Env = []string{"PATH=" + filepath.Join(tmp, "bin") + ":/usr/bin:/bin", "HC_STATE_DIR=" + state}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if sent := read(t, args); !strings.Contains(sent, "\n@"+state+"/token\n") || strings.Contains(sent, "Bearer") {
+		t.Errorf("curl was given %s", sent)
 	}
 }
