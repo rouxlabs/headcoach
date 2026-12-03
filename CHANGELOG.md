@@ -4,6 +4,25 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- a task takes the name Claude Code gives its session, the one `/resume` shows: the one `/rename` set, else the latest its model wrote, else its first prompt, which a task used to keep as its title for good; a title you give in hc, with `t`, `hc new -t` or a schedule, stays, and the details, `hc show` and the web panel keep the first prompt
+
+- `done_hide_after` in the config hides a task that has been in Done that long, `12h` by default, `0` never: Done tasks used to stay in sight until you hid each one with `h`; a pinned task, or one you show again with `h`, stays
+- deleting a task can end its Claude session too, and those of the tasks under it, when they run in the board's tmux: `k` in the question of `x`, `hc rm --kill`, or Delete and end its session on the web board; a session ends only those of the tasks it drives; a deleted task's session used to run on unseen, and one in your tmux or in Herdr still does
+- `hc ls --orphans` lists the sessions of the board's tmux that belong to no task, `hc rm --orphans` ends them, from you only, not from a session, and `hc ls` says when there are some
+
+### Changed
+
+- a task whose change has shipped moves to Done without the review queue open: the daemon looks at the tasks in Review every 45 seconds, and still asks `gh` or `glab` at most every 2 minutes, only while the pull request is open
+- the web board folds `Parked` and `Done` to their name and count, in its columns, its list and on a phone: a tap opens one, and that browser keeps it open
+- a task left in `Needs me` moves to `Parked` once its last session ends, its question kept as its last line: it used to stay there for good, marked closed; `s` or a reply resumes it as before. One you moved there yourself, or the run of a schedule, stays
+- the task a `/clear` opens shows on no board, nor in `hc ls`, until its first prompt names it, and goes if its session ends before: each `/clear` used to leave a `Cleared session` card in `Backlog` for good
+
+### Fixed
+
+- a session killed or crashed outside a tmux pane stayed live on the board for good: the daemon now closes a session within a minute once its Claude Code process is gone, from the pid files Claude Code keeps, without a board open, and its task moves on as it would at the session's end
+
 ## [1.4.0] - 2026-11-30
 
 Only you reach your board now. Another account on the computer, another website or a proxy to the port needs a pairing, and a session can no longer act on a task it does not drive: its keys, slash commands and resets go only to the tasks under it. Nothing to do after `hc update`; a browser the board cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`. The board's files are readable by you only, and agents' text can no longer rewrite your terminal.

@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 // isolate points every default path into a temporary directory.
@@ -17,6 +19,22 @@ func isolate(t *testing.T) string {
 	t.Setenv("HC_PORT", "")
 	t.Setenv("HC_DB", "")
 	return tmp
+}
+
+// A test that sets none of them still lands nowhere near the real board.
+func TestTestsKeepOffTheRealBoard(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	for _, path := range []string{StateDir(), DataDir(), Path(), Default().DB, os.Getenv("CLAUDE_CONFIG_DIR")} {
+		if !strings.Contains(path, "hc-test-") || strings.HasPrefix(path, home+string(filepath.Separator)) {
+			t.Errorf("a test would use %s", path)
+		}
+	}
+	if url := os.Getenv("HC_URL"); url != "http://127.0.0.1:9" {
+		t.Errorf("HC_URL = %s", url)
+	}
+	if dir := os.Getenv("GIT_DIR"); dir != "" {
+		t.Errorf("GIT_DIR = %s", dir)
+	}
 }
 
 func write(t *testing.T, path, text string) {
@@ -95,6 +113,28 @@ func TestPartialTOMLKeepsDefaults(t *testing.T) {
 	}
 	if !reflect.DeepEqual(cfg.Profiles, []Profile{{"default", "claude"}}) {
 		t.Errorf("profiles = %v", cfg.Profiles)
+	}
+}
+
+func TestDoneHideAfter(t *testing.T) {
+	tmp := isolate(t)
+	path := filepath.Join(tmp, "config.toml")
+	eq := func(text string, want time.Duration) {
+		t.Helper()
+		write(t, path, text)
+		if got := load(t, path).DoneHideAfter; got != want {
+			t.Errorf("%q: %v, want %v", text, got, want)
+		}
+	}
+	eq("", 12*time.Hour)
+	eq("done_hide_after = \"90m\"\n", 90*time.Minute)
+	eq("done_hide_after = 0\n", 0)
+	eq("done_hide_after = \"0\"\n", 0)
+	for _, bad := range []string{"done_hide_after = \"soon\"\n", "done_hide_after = 12\n", "done_hide_after = \"-1h\"\n"} {
+		write(t, path, bad)
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "done_hide_after") {
+			t.Errorf("%q: %v", bad, err)
+		}
 	}
 }
 

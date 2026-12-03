@@ -58,6 +58,7 @@ func cmdServe(e *env, p parsed) error {
 	defer close(loopsDone)
 	go daemon.RunSchedules(loopsDone)
 	go daemon.RunInbox(loopsDone)
+	go daemon.RunSweep(loopsDone)
 	if p.has("verbose") {
 		handler = logged(handler)
 	}

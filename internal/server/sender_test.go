@@ -110,6 +110,25 @@ func TestKeysOnlyInTheTasksASessionDrives(t *testing.T) {
 	f.ok(f.patch("/api/tasks/"+other, obj{"parent": ""}))                                           // you
 }
 
+// A session ends only those of the tasks it drives: a refused delete leaves the task and its session as they are.
+func TestDeleteEndsOnlyTheSessionsOfDrivenTasks(t *testing.T) {
+	f := newPrivate(t)
+	boss := f.newTask(obj{"start": true}).str("id")
+	kid := f.newTask(obj{"start": true, "parent": boss}).str("id")
+	grandkid := f.newTask(obj{"start": true, "parent": kid}).str("id")
+	other := f.newTask(obj{"start": true}).str("id")
+	kill := func(id string, headers ...string) int {
+		return f.do("DELETE", "/api/tasks/"+id+"?kill=1", nil, headers...).status
+	}
+	// Not sideways, not up, not itself, nor from an agent the board cannot place.
+	eq(t, []int{kill(other, "X-HC-Task", boss), kill(boss, "X-HC-Task", kid), kill(boss, "X-HC-Task", boss),
+		kill(kid, "X-HC-Agent", "1")}, []int{403, 403, 403, 403})
+	eq(t, []int{len(f.tmux.killed), f.count("tasks")}, []int{0, 4})
+	// Down the tree, at any depth, and you.
+	eq(t, []int{kill(grandkid, "X-HC-Task", boss), kill(kid, "X-HC-Task", boss), kill(other)}, []int{200, 200, 200})
+	eq(t, []int{len(f.tmux.killed), f.count("tasks")}, []int{3, 1})
+}
+
 // A slash command runs as if you typed it, whatever label its arguments carry: a session sends one only to
 // the tasks it drives, but /compact. A new task takes one with words, which carry the label.
 func TestSlashCommandsGoToDrivenTasks(t *testing.T) {

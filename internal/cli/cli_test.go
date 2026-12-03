@@ -32,13 +32,28 @@ import (
 
 // fakeTmux is a tmux where every pane it was told about exists, and that remembers what was typed.
 type fakeTmux struct {
-	panes map[string]bool
-	sent  []string
+	panes  map[string]bool
+	opened map[string]bool // the panes the board opened, in its own server
+	sent   []string
 }
 
-func (f *fakeTmux) Installed() bool                                     { return true }
-func (f *fakeTmux) Available() bool                                     { return true }
-func (f *fakeTmux) Panes(socket string) map[string]bool                 { return f.panes }
+func (f *fakeTmux) Installed() bool { return true }
+func (f *fakeTmux) Available() bool { return true }
+
+// Panes lists those of the board's own server apart: only the panes it opened there.
+func (f *fakeTmux) Panes(socket string) map[string]bool {
+	if !strings.HasSuffix(socket, "tmux.sock") {
+		return f.panes
+	}
+	out := map[string]bool{}
+	for pane := range f.opened {
+		if f.panes[pane] {
+			out[pane] = true
+		}
+	}
+	return out
+}
+
 func (f *fakeTmux) RenameWindow(pane, name, socket string)              {}
 func (f *fakeTmux) Capture(pane, socket string) string                  { return "the screen\n" }
 func (f *fakeTmux) CaptureStyled(pane, socket string) string            { return "the screen\n" }
@@ -57,6 +72,10 @@ func (f *fakeTmux) SendText(pane, text, socket string) error {
 func (f *fakeTmux) open() (string, error) {
 	pane := fmt.Sprintf("%%%d", 100+len(f.panes))
 	f.panes[pane] = true
+	if f.opened == nil {
+		f.opened = map[string]bool{}
+	}
+	f.opened[pane] = true
 	return pane, nil
 }
 
@@ -568,6 +587,38 @@ func TestActions(t *testing.T) {
 		t.Errorf("new -s printed %q", out)
 	}
 	for _, bad := range [][]string{{"move", short}, {"show"}, {"rm", "a", "b"}, {"nope"}, {"ls", "--nope"}} {
+		if code, _, errOut := f.hc(bad...); code != 2 || errOut == "" {
+			t.Errorf("hc %v exited %d: %q", bad, code, errOut)
+		}
+	}
+}
+
+func TestRmKillAndOrphans(t *testing.T) {
+	f := newFixture(t)
+	f.ok("new", "-s", "-C", f.tmp, "first")
+	f.ok("new", "-s", "-C", f.tmp, "second")
+	if out := f.ok("ls", "--orphans"); out != "No session of the board's tmux is without a task\n" {
+		t.Errorf("ls --orphans printed %q", out)
+	}
+	tasks, _ := f.st.Tasks("ORDER BY created_at")
+	first, second := tasks[0].ID[:8], tasks[1].ID[:8]
+	if out := f.ok("rm", first); out != "deleted "+first+"\n" {
+		t.Errorf("rm printed %q", out)
+	}
+	// Its session runs on, for no task: hc ls says so, and hc ls --orphans lists it.
+	if out := f.ok("ls"); !strings.HasSuffix(out, "\n1 session of the board's tmux without a task: hc ls --orphans\n") {
+		t.Errorf("ls printed %q", out)
+	}
+	if out := f.ok("ls", "--orphans"); !strings.Contains(out, "%101 ") || !strings.Contains(out, "hc rm --orphans ends them") {
+		t.Errorf("ls --orphans printed %q", out)
+	}
+	if out := f.ok("rm", "--kill", second); out != "deleted "+second+", 1 session ended\n" || f.tmux.panes["%102"] {
+		t.Errorf("rm --kill printed %q, panes %v", out, f.tmux.panes)
+	}
+	if out := f.ok("rm", "--orphans"); !strings.HasPrefix(out, "ended %101 ") || f.tmux.panes["%101"] {
+		t.Errorf("rm --orphans printed %q, panes %v", out, f.tmux.panes)
+	}
+	for _, bad := range [][]string{{"rm"}, {"rm", "--orphans", first}, {"rm", "--orphans", "--kill"}} {
 		if code, _, errOut := f.hc(bad...); code != 2 || errOut == "" {
 			t.Errorf("hc %v exited %d: %q", bad, code, errOut)
 		}

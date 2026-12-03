@@ -12,14 +12,18 @@
 //	                         needs     when the last message ends with a question,
 //	                         review    when a plan waits for a go or the checkout holds a change not shipped,
 //	                         else done
-//	SessionEnd            -> review    when the session closes mid-run
+//	SessionEnd            -> review    when the session closes mid-run,
+//	                         parked    when the task waited on you in needs, unless you moved it there,
+//	                         deleted   when a /clear opened the task and it never got a prompt
 //	SubagentStart / Stop  -> child rows under the task
 //	background_tasks      -> child rows for background commands and monitors, on any event that lists them
 //
 // A child row belongs to its task, not to a session: a session that forks, as one sent to the
 // background does, goes on under a new id and takes the running rows of its task with it.
 //
-// Backlog and parked are only ever set by hand. Parking also closes the session's terminal.
+// Backlog is only ever set by hand, and so is parked, but for a task whose last session ends in needs:
+// nothing is left to answer it. One in review stays there, its work not shipped yet. Parking by hand also
+// closes the session's terminal.
 // Any later event from the session wins over a manual move.
 package board
 
@@ -41,6 +45,10 @@ import (
 
 // Opening is the last activity of a task whose session the board has just started.
 const Opening = "Opening the session"
+
+// ByBoard is how history records a move the board makes on its own: a session it takes for stuck, a task
+// left waiting on you with no session to answer it.
+const ByBoard = "board"
 
 // Cleared is the title of the task a session goes on with after a /clear you typed, until its first prompt.
 const Cleared = "Cleared session"
@@ -196,6 +204,10 @@ func replaces(p Payload) bool {
 // fresh tells whether a task is the one a /clear opened, still waiting for its first prompt.
 func fresh(t *store.Task) bool { return t.Source == "session" && t.Prompt == "" }
 
+// Blank tells whether a task is the one a /clear opened, with nothing in it yet: no prompt, no name of its
+// own. The boards leave it out, and it goes once its session ends.
+func Blank(t *store.Task) bool { return fresh(t) && t.Title == Cleared && t.State == "backlog" }
+
 // personaOf is the persona a skill stands for: its name without the plugin prefix, when it matches the pattern.
 func (b *Board) personaOf(skill string) string {
 	words := strings.Fields(strings.TrimLeft(skill, "/"))
@@ -253,7 +265,8 @@ func (b *Board) Apply(p Payload, o Origin) (string, error) {
 	case "SubagentStop":
 		err = b.onSubagentStop(p, sess)
 	case "SessionEnd":
-		err = b.CloseSession(sess.SessionID)
+		// A /clear ends the session only to go on in a new one: its SessionStart decides about the task.
+		err = b.endSession(sess.SessionID, p.str("reason") != "clear")
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", name, err)
@@ -413,7 +426,7 @@ func (b *Board) onSessionStart(p Payload, sess *store.Session, o Origin) error {
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if by == "you" || by == FromAgent || store.TaskOf(by) != "" {
+		if byHand(by) {
 			return nil
 		}
 	}
@@ -803,9 +816,33 @@ func (b *Board) onSubagentStop(p Payload, sess *store.Session) error {
 	return b.st.UpdateTask(sess.TaskID, nil)
 }
 
-// CloseSession marks a session as ended. Its task moves to review when it was running and no other
-// session of the task is alive.
-func (b *Board) CloseSession(sessionID string) error {
+// byHand tells whether a move was made by you or by an agent through hc, rather than by the board.
+func byHand(by string) bool { return by == FromYou || by == FromAgent || store.TaskOf(by) != "" }
+
+// lastMove is who made the latest move of a task, empty when it has none.
+func (b *Board) lastMove(taskID string) (string, error) {
+	var by string
+	err := b.st.QueryRow("SELECT by FROM history WHERE task_id = ? ORDER BY id DESC LIMIT 1", taskID).Scan(&by)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return by, err
+}
+
+// CloseSession marks a session as ended. Once no other session of its task is alive, a running task moves
+// to review, one that waits on you in needs is parked, and a blank one goes, see endSession.
+func (b *Board) CloseSession(sessionID string) error { return b.endSession(sessionID, true) }
+
+// EndSession marks a session as ended after its terminal was closed on purpose, by a park, an adopt or a
+// timer: a running task still moves to review, but nothing else happens to the task.
+func (b *Board) EndSession(sessionID string) error { return b.endSession(sessionID, false) }
+
+// endSession marks a session as ended. Once no other session of its task is alive, a running task moves
+// to review. With settle, the session is gone for good and so is what it left behind: a task that waits on
+// you in needs is parked, its question kept as its last line, and s or a reply resumes it as before; not
+// one you moved there, nor the run of a schedule, which the next run retires. One in review stays: the
+// review queue still lists its work until it ships. A blank task is deleted.
+func (b *Board) endSession(sessionID string, settle bool) error {
 	now := store.Now()
 	sess, err := b.st.Session(sessionID)
 	if err != nil || sess == nil {
@@ -820,8 +857,15 @@ func (b *Board) CloseSession(sessionID string) error {
 		return err
 	}
 	task, err := b.taskOf(sess)
-	if err != nil || task == nil || task.State != "running" {
+	if err != nil || task == nil {
 		return err
+	}
+	// A terminal closed on purpose may still deliver its SessionEnd, see EndSession: it parks nothing.
+	settle = settle && sess.Live
+	parks := settle && task.State == "needs" && task.Source != "schedule"
+	blank := settle && Blank(task)
+	if task.State != "running" && !parks && !blank {
+		return nil
 	}
 	var other int
 	err = b.st.QueryRow(
@@ -830,6 +874,47 @@ func (b *Board) CloseSession(sessionID string) error {
 	if err != nil || other > 0 {
 		return err
 	}
-	_, err = b.st.SetState(task.ID, "review", "hook", store.Fields{"last": "Session closed"})
+	if blank {
+		_ = os.Remove(b.cfg.HandoffPath(task.ID)) // there may be none
+		return b.st.DeleteTask(task.ID)
+	}
+	if task.State == "running" {
+		_, err = b.st.SetState(task.ID, "review", "hook", store.Fields{"last": "Session closed"})
+		return err
+	}
+	return b.park(task)
+}
+
+// park parks a task that waits on you with no session left to answer it, its question kept as its last
+// line, unless you moved it where it is.
+func (b *Board) park(task *store.Task) error {
+	by, err := b.lastMove(task.ID)
+	if err != nil || byHand(by) {
+		return err
+	}
+	last := task.Last
+	if task.Ask != "" {
+		last = task.Ask
+	}
+	_, err = b.st.SetState(task.ID, "parked", ByBoard, store.Fields{"last": last})
 	return err
+}
+
+// ParkLeftovers parks the tasks whose last session ended while they waited on you in needs, with no end seen
+// for it: before the board parked such tasks, or while the daemon was down. Not one that moved there since
+// its session ended.
+func (b *Board) ParkLeftovers() error {
+	left, err := b.st.Tasks("WHERE state = 'needs' AND source != 'schedule'" +
+		" AND NOT EXISTS (SELECT 1 FROM sessions WHERE task_id = tasks.id AND live = 1)" +
+		" AND (SELECT max(ended_at) FROM sessions WHERE task_id = tasks.id) >" +
+		" (SELECT max(at) FROM history WHERE task_id = tasks.id)")
+	if err != nil {
+		return err
+	}
+	for i := range left {
+		if err := b.park(&left[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

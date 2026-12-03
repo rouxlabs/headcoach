@@ -62,7 +62,8 @@ n               new task: its folder (tab lists the folders, a missing one is cr
                 several are configured, then its title; the terminal then drops into the new
                 session, where you type the prompt yourself
 c               copy: a new task in the folder and with the profile of this one; you give its title
-x               delete the task and the tasks under it (the Claude sessions are kept)
+x               delete the task and the tasks under it; y keeps their Claude sessions, k ends those
+                in the board's tmux too
 X               delete the task in 10 minutes, without a question; X again keeps it
 v               select: space ticks the task under the cursor, then x deletes, m moves, p parks or h hides
                 every ticked task after one y / n, escape leaves
@@ -832,6 +833,10 @@ func describe(t *api.Task) []cell {
 	}
 	if t.Parent != "" {
 		lines = append(lines, [2]string{"parent", board.Short(t.Parent)})
+	}
+	// The first prompt stays in sight once Claude Code names the session otherwise.
+	if first := board.Clip(board.FirstLine(t.Prompt), 100); first != "" && first != t.Title {
+		lines = append(lines, [2]string{"prompt", first})
 	}
 	for _, line := range append(lines, [2]string{"resume", t.Resume}) {
 		label(line[0])

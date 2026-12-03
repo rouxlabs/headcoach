@@ -648,6 +648,98 @@ func TestSessionEndLeavesOtherStatesAlone(t *testing.T) {
 	}
 }
 
+func TestSessionEndParksATaskThatWaitsOnYou(t *testing.T) {
+	f := newFixture(t)
+	f.on("UserPromptSubmit", P{"prompt": "x"})
+	f.on("Stop", P{"last_assistant_message": "Ship it?"})
+	f.on("SessionEnd", P{"reason": "exit"})
+	task := f.task("s1")
+	// The question stays, as its last line: nothing is left to answer it, s or a reply resumes it.
+	eq(t, []string{task.State, task.Last, task.Ask}, []string{"parked", "Ship it?", ""})
+	eq(t, f.history("s1"), []string{"running hook", "needs hook", "parked board"})
+
+	// Work that waits in Review is not shipped yet: the review queue keeps it.
+	f.from("s2", Origin{}, "UserPromptSubmit", P{"prompt": "y"})
+	if _, err := f.st.SetState("s2", "review", "hook", store.Fields{"last": "Pushed"}); err != nil {
+		t.Fatal(err)
+	}
+	f.from("s2", Origin{}, "SessionEnd", nil)
+	eq(t, []any{f.task("s2").State, f.task("s2").Last, f.session("s2").Live}, []any{"review", "Pushed", false})
+}
+
+func TestSessionEndParksNoTaskSomethingElseHolds(t *testing.T) {
+	f := newFixture(t)
+	waiting := func(session string) {
+		f.from(session, Origin{}, "UserPromptSubmit", P{"prompt": "x"})
+		f.from(session, Origin{}, "Stop", P{"last_assistant_message": "Ship it?"})
+	}
+	// Another live session of the task can still answer it.
+	waiting("s1")
+	f.from("s2", Origin{TaskHint: "s1"}, "UserPromptSubmit", P{"prompt": "y"})
+	f.from("s2", Origin{}, "Stop", P{"last_assistant_message": "Ship it?"})
+	f.from("s1", Origin{}, "SessionEnd", nil)
+	eq(t, f.task("s1").State, "needs")
+	f.from("s2", Origin{}, "SessionEnd", nil)
+	eq(t, f.task("s1").State, "parked")
+
+	// A /clear goes on in a new session, which decides.
+	waiting("s3")
+	f.from("s3", Origin{}, "SessionEnd", P{"reason": "clear"})
+	eq(t, f.task("s3").State, "needs")
+
+	// The run of a schedule waits for the next run to retire it.
+	waiting("s4")
+	f.st.Exec("UPDATE tasks SET source = 'schedule' WHERE id = 's4'")
+	f.from("s4", Origin{}, "SessionEnd", nil)
+	eq(t, f.task("s4").State, "needs")
+
+	// A terminal closed on purpose parks nothing, nor does the SessionEnd it still delivers.
+	waiting("s5")
+	if err := f.b.EndSession("s5"); err != nil {
+		t.Fatal(err)
+	}
+	f.from("s5", Origin{}, "SessionEnd", nil)
+	eq(t, []any{f.task("s5").State, f.session("s5").Live}, []any{"needs", false})
+
+	// A move by another task counts as one by hand.
+	f.from("s6", Origin{}, "UserPromptSubmit", P{"prompt": "x"})
+	if _, err := f.st.SetState("s6", "needs", store.ByTask("s1"), nil); err != nil {
+		t.Fatal(err)
+	}
+	f.from("s6", Origin{}, "SessionEnd", nil)
+	eq(t, f.task("s6").State, "needs")
+}
+
+// A task whose last session ended while it waited, before the board parked such tasks, is parked later.
+func TestParkLeftovers(t *testing.T) {
+	f := newFixture(t)
+	ended := func(session, state, by string) {
+		f.from(session, Origin{}, "UserPromptSubmit", P{"prompt": "x"})
+		f.st.SetState(session, state, by, store.Fields{"ask": "Go?"})
+		f.st.Exec("UPDATE history SET at = at - 100 WHERE task_id = ?", session)
+		f.st.Exec("UPDATE sessions SET live = 0, ended_at = ? WHERE session_id = ?", store.Now()-50, session)
+	}
+	ended("needs", "needs", "hook")
+	ended("review", "review", "hook")
+	ended("yours", "needs", "you")
+	ended("run", "needs", "hook")
+	f.st.Exec("UPDATE tasks SET source = 'schedule' WHERE id = 'run'")
+	// Moved there since its session ended.
+	ended("moved", "needs", "hook")
+	f.st.Exec("UPDATE history SET at = at + 100 WHERE task_id = 'moved'")
+	// Still live: it can answer.
+	f.from("live", Origin{}, "UserPromptSubmit", P{"prompt": "x"})
+	f.from("live", Origin{}, "Stop", P{"last_assistant_message": "Go?"})
+	if err := f.b.ParkLeftovers(); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"needs": "parked", "review": "review", "yours": "needs", "run": "needs",
+		"moved": "needs", "live": "needs"} {
+		eq(t, []string{id, f.task(id).State}, []string{id, want})
+	}
+	eq(t, f.task("needs").Last, "Go?")
+}
+
 func TestSessionEndOfAnUnknownSession(t *testing.T) {
 	f := newFixture(t)
 	eq(t, f.from("ghost", Origin{}, "SessionEnd", nil), "")
@@ -724,9 +816,41 @@ func TestSessionStartClearAgainBeforeTheFirstPromptKeepsTheNewTask(t *testing.T)
 	pane := Origin{Pane: "%1"}
 	f.from("s1", pane, "UserPromptSubmit", P{"prompt": "first"})
 	eq(t, f.from("s2", pane, "SessionStart", P{"source": "clear"}), "s2")
+	f.from("s2", pane, "SessionEnd", P{"reason": "clear"})
 	eq(t, f.from("s3", pane, "SessionStart", P{"source": "clear"}), "s2")
 	eq(t, f.count("tasks"), 2)
 	eq(t, f.task("s2").State, "backlog")
+	eq(t, Blank(f.task("s2")), true)
+}
+
+func TestABlankTaskGoesWithItsSession(t *testing.T) {
+	f := newFixture(t)
+	pane := Origin{Pane: "%1"}
+	f.from("s1", pane, "UserPromptSubmit", P{"prompt": "first"})
+	f.from("s2", pane, "SessionStart", P{"source": "clear"})
+	os.MkdirAll(filepath.Dir(f.cfg.HandoffPath("s2")), 0o755)
+	os.WriteFile(f.cfg.HandoffPath("s2"), []byte("## Status\n"), 0o644)
+	f.from("s2", pane, "SessionEnd", P{"reason": "prompt_input_exit"})
+	if task, _ := f.st.Task("s2"); task != nil {
+		t.Errorf("the blank task stays: %+v", task)
+	}
+	if _, err := os.Stat(f.cfg.HandoffPath("s2")); !os.IsNotExist(err) {
+		t.Errorf("its handoff stays: %v", err)
+	}
+	eq(t, f.task("s1").State, "done")
+
+	// Named by its first prompt, it is a task like any other.
+	f.from("s3", pane, "UserPromptSubmit", P{"prompt": "again"})
+	f.from("s4", pane, "SessionStart", P{"source": "clear"})
+	f.from("s4", pane, "UserPromptSubmit", P{"prompt": "next"})
+	f.from("s4", pane, "SessionEnd", nil)
+	eq(t, []any{f.task("s4").State, Blank(f.task("s4"))}, []any{"review", false})
+
+	// So is one you named before it.
+	f.from("s5", pane, "SessionStart", P{"source": "clear"})
+	f.st.UpdateTask("s5", store.Fields{"title": "Kept"})
+	f.from("s5", pane, "SessionEnd", nil)
+	eq(t, f.task("s5").State, "backlog")
 }
 
 func TestATitleOnlyTaskKeepsItsTitleOnTheFirstPrompt(t *testing.T) {
