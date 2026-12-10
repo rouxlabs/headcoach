@@ -1,0 +1,14 @@
+❯ Ask the same Pets question again with AskUserQuestion, same options, multiSelect true. Then repeat the answer in one
+  line.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Pets  ✔ Submit  →
+
+Review your answers
+
+ ● Which pets do you have?
+   → Cat
+
+❯ 1. Submit answers
+  2. Cancel
+

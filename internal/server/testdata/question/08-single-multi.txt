@@ -1,0 +1,43 @@
+
+❯ Call the AskUserQuestion tool exactly once, with two questions and nothing else. Question 1: header "Color", question
+  "Which color do you like?", options Red (warm), Green (calm), Blue (cool), multiSelect false. Question 2: header
+  "Fruits", question "Which fruits do you eat?", options Apple (crunchy), Banana (soft), Cherry (small), multiSelect
+  true. After the answer, just repeat it back in one line.
+
+⏺ Answered Claude's questions:
+  ⎿  · Which color do you like? → purple
+     · Which fruits do you eat? → Apple, Cherry, mango
+
+⏺ Color: purple. Fruits: Apple, Cherry, mango.
+
+✻ Cooked for 2s · done 4:28 PM
+
+❯ Now call AskUserQuestion once with a single question: header "Size", question "Which size?", options Small (S),
+  Medium (M), Large (L), multiSelect false. Then repeat the answer in one line.
+
+⏺ Answered Claude's questions:
+  ⎿  · Which size? → Medium (M)
+
+⏺ Size: Medium (M).
+
+✻ Churned for 2s · done 4:28 PM
+
+❯ Now call AskUserQuestion once with a single question: header "Pets", question "Which pets do you have?", options Cat
+  (meows), Dog (barks), Fish (swims), multiSelect true. Then repeat the answer in one line.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Pets  ✔ Submit  →
+
+Which pets do you have?
+
+❯ 1. [ ] Cat
+         meows
+  2. [ ] Dog
+         barks
+  3. [ ] Fish
+         swims
+  4. [ ] Type something
+     Submit
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

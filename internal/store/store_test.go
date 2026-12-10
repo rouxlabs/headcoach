@@ -279,3 +279,58 @@ func TestSeeTask(t *testing.T) {
 		t.Errorf("seeing a task counted as activity: updated_at %v", task.UpdatedAt)
 	}
 }
+
+func TestQuestionsGoWithTheirAsk(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hc.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateTask(Task{ID: "ask00001", Title: "ask"}, "you"); err != nil {
+		t.Fatal(err)
+	}
+	// A board from before the column gets it.
+	if _, err := st.Exec("ALTER TABLE tasks DROP COLUMN questions"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if st, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	asked := `[{"question":"Which?","header":"H","options":[{"label":"A","description":"a"}],"multi_select":true}]`
+	questions := func() string {
+		task, err := st.Task("ask00001")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task.Questions
+	}
+	set := func(state string, fields Fields) {
+		if _, err := st.SetState("ask00001", state, "hook", fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("needs", Fields{"ask": "Which?", "ask_kind": "dialog", "questions": asked})
+	task, _ := st.Task("ask00001")
+	if got := task.Asked(); len(got) != 1 || got[0].Options[0].Description != "a" || !got[0].MultiSelect {
+		t.Errorf("asked %+v", got)
+	}
+	// Staying in needs without a new ask keeps them; a new ask, or a move, drops them.
+	set("needs", Fields{"last": "still"})
+	if questions() != asked {
+		t.Error("the questions went without their ask")
+	}
+	set("needs", Fields{"ask": "Claude needs your permission", "ask_kind": "permission"})
+	if questions() != "" {
+		t.Error("a new ask kept the questions of the old one")
+	}
+	set("needs", Fields{"ask": "Which?", "ask_kind": "dialog", "questions": asked})
+	set("running", nil)
+	if questions() != "" {
+		t.Error("a move kept the questions")
+	}
+	if task, _ := st.Task("ask00001"); task.Asked() != nil {
+		t.Error("no questions parse to some")
+	}
+}

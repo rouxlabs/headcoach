@@ -163,6 +163,22 @@ func (s *Server) drives(parent string, task *store.Task) (bool, error) {
 	return false, nil
 }
 
+// pressesFrom refuses the keys of a session in a task it does not drive, at any depth: they carry no
+// label, and answer a permission prompt or a dialog as you would.
+func (s *Server) pressesFrom(from sender, task *store.Task) error {
+	if from.kind == board.FromYou {
+		return nil
+	}
+	drives, err := s.drives(from.task, task)
+	if err != nil {
+		return err
+	}
+	if !drives {
+		return fail(403, "A session presses keys only in the tasks it drives: send words with hc reply instead")
+	}
+	return nil
+}
+
 // record keeps a message the board typed into a task's session, with who sent it.
 func (s *Server) record(task *store.Task, from sender, kind, text string) error {
 	return s.st.AddMessage(store.Message{TaskID: task.ID, Sender: from.kind, SenderTask: from.task, Kind: kind, Text: text})

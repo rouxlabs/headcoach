@@ -334,6 +334,43 @@ func TestAskUserQuestionSetsNeedsDialog(t *testing.T) {
 	}
 }
 
+func TestAskUserQuestionKeepsEveryQuestion(t *testing.T) {
+	f := newFixture(t)
+	f.on("UserPromptSubmit", P{"prompt": "x"})
+	color := map[string]any{"question": "Which color?", "header": "Color", "multiSelect": false, "options": []any{
+		map[string]any{"label": "Red", "description": "warm"}, map[string]any{"label": "Blue"},
+	}}
+	fruits := map[string]any{"question": "Which fruits?", "header": "Fruits", "multiSelect": true, "options": []any{
+		map[string]any{"label": "Apple", "description": "crunchy"}, map[string]any{"label": ""}, map[string]any{"label": "Cherry"},
+	}}
+	ask := func(q ...any) {
+		f.on("PreToolUse", P{"tool_name": "AskUserQuestion", "tool_input": map[string]any{"questions": q}})
+	}
+	ask(color, fruits)
+	task := f.task("s1")
+	eq(t, task.Ask, "Which color?")
+	eq(t, task.Asked(), []store.Question{
+		{Question: "Which color?", Header: "Color", Options: []store.Option{{Label: "Red", Description: "warm"}, {Label: "Blue"}}},
+		{Question: "Which fruits?", Header: "Fruits", MultiSelect: true, Options: []store.Option{{Label: "Apple", Description: "crunchy"}, {Label: "Cherry"}}},
+	})
+
+	// A question the board could not answer leaves the dialog to the terminal: no questions at all.
+	ask(color, map[string]any{"question": "Why?"})
+	eq(t, []any{f.task("s1").Ask, len(f.task("s1").Asked())}, []any{"Which color?", 0})
+	ask(color)
+	eq(t, len(f.task("s1").Asked()), 1)
+
+	// They go with the ask: a permission prompt or a closing question replaces them, and so does a move.
+	f.on("PostToolUse", P{"tool_name": "AskUserQuestion"})
+	eq(t, f.task("s1").Questions, "")
+	ask(color)
+	f.on("PreToolUse", P{"tool_name": "ExitPlanMode", "tool_input": map[string]any{"plan": "..."}})
+	eq(t, f.task("s1").Questions, "")
+	ask(color)
+	f.on("Stop", P{"last_assistant_message": "Shall I go on?"})
+	eq(t, []string{f.task("s1").AskKind, f.task("s1").Questions}, []string{"question", ""})
+}
+
 func TestExitPlanModeSetsNeedsDialog(t *testing.T) {
 	f := newFixture(t)
 	f.on("UserPromptSubmit", P{"prompt": "x"})

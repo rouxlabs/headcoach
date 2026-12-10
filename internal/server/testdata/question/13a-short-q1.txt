@@ -1,0 +1,17 @@
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Widok  ☐ Karta  ✔ Submit  →
+
+│ Ktory widok testujesz teraz? Sprawdz tez link w tresci: https://github.com/rouxlabs/headcoach
+
+❯ 1. Telefon
+     Szuflada na pelnym ekranie, przyciski min. 44px
+  2. Desktop
+     Wysrodkowana szuflada nad tablica
+  3. Oba naraz
+     Mozesz sprawdzic blokade dwoch wysylek naraz
+  4. Type something.
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel
