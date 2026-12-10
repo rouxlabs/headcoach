@@ -1195,3 +1195,30 @@ func TestStoreResolve(t *testing.T) {
 		t.Errorf("an ambiguous prefix gave %v", err)
 	}
 }
+
+// The master is the session you talk to: a /clear opens a new task that keeps the mark, a reset keeps
+// the task, and a clear before the first prompt keeps the task the last one opened.
+func TestTheMasterMarkFollowsAClearedSession(t *testing.T) {
+	f := newFixture(t)
+	pane := Origin{Pane: "%1"}
+	f.from("s1", pane, "UserPromptSubmit", P{"prompt": "drive the others"})
+	if err := f.st.SetMaster("s1"); err != nil {
+		t.Fatal(err)
+	}
+	since := f.task("s1").MasterAt
+	eq(t, f.from("s2", pane, "SessionStart", P{"source": "clear"}), "s2")
+	eq(t, []float64{f.task("s1").MasterAt, f.task("s2").MasterAt}, []float64{0, since})
+	eq(t, f.from("s3", pane, "SessionStart", P{"source": "clear"}), "s2")
+	eq(t, f.task("s2").MasterAt, since)
+	f.from("s3", pane, "UserPromptSubmit", P{"prompt": "go on"})
+	if err := f.st.AddMessage(store.Message{TaskID: "s2", Sender: FromYou, Kind: "reset", Text: "/clear"}); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, f.from("s4", pane, "SessionStart", P{"source": "clear"}), "s2")
+	eq(t, f.task("s2").MasterAt, since)
+	// Another session cleared leaves the mark where it is.
+	f.from("o1", Origin{Pane: "%2"}, "UserPromptSubmit", P{"prompt": "other"})
+	eq(t, f.from("o2", Origin{Pane: "%2"}, "SessionStart", P{"source": "clear"}), "o2")
+	master, _ := f.st.Master()
+	eq(t, master.ID, "s2")
+}

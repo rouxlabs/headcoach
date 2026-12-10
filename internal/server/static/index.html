@@ -871,7 +871,7 @@ function renderDrawer() {
   const trail = t.history.map(h => `<span><b>${stateName(h.state)}</b> ${clock(h.at)}</span>`).join("<span>&rarr;</span>");
   const names = { you: "You", agent: "Agent", tool: "Tool" };
   // A message the board typed for another agent names its sender, never You.
-  const who = x => x.from ? `From ${esc(x.from)}` : names[x.who];
+  const who = x => x.from ? `From ${esc(x.from)}` : x.voice ? "You · voice" : names[x.who];
   // Your last prompt stays first in a log it is too old for: the gap says how much was left out.
   const gap = x => x.skipped ? `<div class="gap">… ${x.skipped} turn${x.skipped === 1 ? "" : "s"} …</div>` : "";
   let log = t.log.map(x => (x.html

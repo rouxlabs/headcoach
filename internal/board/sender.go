@@ -14,6 +14,10 @@ const (
 	FromHC    = "hc"    // the board itself
 )
 
+// VoiceLabel is what goes before what you said by voice: your own words, from a microphone. It keeps
+// them yours, unlike a label that names another sender.
+const VoiceLabel = "[voice] "
+
 // labelRe finds the label of a message another agent sent, after the slash command it may follow.
 var labelRe = regexp.MustCompile(`^(/\S+\s+)?\[from ((?:coordinator|task) [A-Za-z0-9-]{1,8}|an agent|hc)\]\s*`)
 
@@ -94,6 +98,9 @@ func SplitLabel(text string) (from, rest string) {
 func Said(text string) string {
 	if from, rest := SplitLabel(text); from != "" {
 		return Clip("From "+from+": "+FirstLine(rest), 100)
+	}
+	if rest, voice := strings.CutPrefix(text, VoiceLabel); voice {
+		return Clip("You (voice): "+FirstLine(rest), 100)
 	}
 	return Clip("You: "+FirstLine(text), 100)
 }

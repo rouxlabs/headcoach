@@ -2,6 +2,8 @@
 package cli
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -152,10 +154,17 @@ func init() {
 		}},
 		{name: "ask", args: task + " [question]...", help: "ask about a task without touching its session; no question means a summary", min: 1, max: -1, run: cmdAsk},
 		{name: "reply", args: task + " <text>...", help: "send a message to a task's session, or the answer to its question; from a session, it names its sender", min: 2, max: -1, run: cmdReply},
+		{name: "talk", args: "[<text>...]", help: "say something to the master, the task you talk to by voice, and print what it says back until its turn ends", max: -1, run: cmdTalk, flags: []flag{
+			{name: "no-wait", help: "only send it"},
+			{name: "follow", short: "f", help: "print everything the master says, until killed, and send nothing"},
+			{name: "timeout", value: true, help: "how long to wait for the end of its turn (default 10m)"},
+			{name: "json", help: "print each event as one JSON object per line: event, id and data"},
+		}},
 		{name: "timer", args: task + " <duration|off>", help: "close a task once this long has passed from now, e.g. 10m; off removes its timer", min: 2, max: 2, run: cmdTimer},
 		{name: "move", args: task + " <state>", help: "move a task to another state: " + stateNames(), min: 2, max: -1, run: cmdMove},
 		{name: "pin", args: task, help: "pin a task to the top of the board, under the tasks pinned before it", min: 1, max: 1, run: cmdPin},
 		{name: "unpin", args: task, help: "take a task's pin off", min: 1, max: 1, run: cmdUnpin},
+		{name: "master", args: "[" + task + " | off]", help: "print the master, the task you talk to by voice; a task makes it the master, off takes the mark off", max: 1, run: cmdMaster, flags: []flag{jsonFlag}},
 		{name: "adopt", args: task, help: "move a session from your tmux into the board's own tmux", min: 1, max: 1, run: cmdAdopt},
 		{name: "screen", args: task, help: "print what a task's terminal is showing", min: 1, max: 1, run: cmdScreen},
 		{name: "keys", args: task + " <key>...", help: "press keys in a task's terminal to answer a dialog, e.g. Down Enter; from a session, only in the tasks it drives", min: 2, max: -1, run: cmdKeys},
@@ -425,7 +434,7 @@ func cmdLs(e *env, p parsed) error {
 			format.Human(t.Age), format.Human(t.Idle),
 			e.paint(fmt.Sprintf("%9s", format.ContextCell(t.Context)), format.ContextLevel(t.Context)),
 			in, out, cache, format.Money(t.Cost), timer,
-			schedule, format.PinMark(t)+t.Title, closed)
+			schedule, format.PinMark(t)+format.MasterMark(t)+t.Title, closed)
 		if t.State == "needs" {
 			e.printf("%s\n", e.paint(fmt.Sprintf("%-*s? %s", 149+width, "", t.Ask), "needs"))
 		}
@@ -843,6 +852,124 @@ func pinTask(e *env, id string, pin bool) error {
 	}
 	e.printf("%s  %s  %s\n", t.Short, done, t.Title)
 	return nil
+}
+
+func cmdMaster(e *env, p parsed) error {
+	var out struct {
+		Task *api.Task `json:"task"`
+	}
+	var err error
+	switch {
+	case len(p.args) == 0:
+		err = e.client.Call("GET", "/api/master", nil, &out)
+	case p.args[0] == "off":
+		err = e.client.Call("DELETE", "/api/master", nil, &out)
+	default:
+		err = e.client.Call("PUT", "/api/master", map[string]string{"task": p.args[0]}, &out)
+	}
+	if err != nil {
+		return err
+	}
+	if p.has("json") {
+		return e.json(out)
+	}
+	if out.Task == nil {
+		e.printf("No task is the master now\n")
+		return nil
+	}
+	t := out.Task
+	e.printf("%s  %s  %s%s\n", t.Short, e.paint(t.StateName, t.State), format.MasterMark(t), t.Title)
+	return nil
+}
+
+func cmdTalk(e *env, p parsed) error {
+	text := strings.TrimSpace(strings.Join(p.args, " "))
+	follow, asJSON := p.has("follow"), p.has("json")
+	switch {
+	case follow && (text != "" || p.has("no-wait")):
+		return usageError{"--follow sends nothing: give no text, and no --no-wait"}
+	case !follow && text == "":
+		return usageError{"say something, or follow the master with --follow"}
+	}
+	timeout, err := time.ParseDuration(p.get("timeout", "10m"))
+	if err != nil || timeout <= 0 {
+		return usageError{fmt.Sprintf("'%s' is not a duration such as 30s or 10m", p.get("timeout", ""))}
+	}
+	ctx, talked := context.Background(), client.Talked{}
+	if !follow {
+		if talked, err = e.client.Talk(text); err != nil {
+			return err
+		}
+		if p.has("no-wait") {
+			e.printf("%s  sent to the master\n", board.Short(talked.Task))
+			return nil
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	// What comes before the master was given your words belongs to what it did before: only what
+	// follows its heard is the answer, up to the end of a turn.
+	heard := follow
+	var waits string
+	err = e.client.Events(ctx, talked.Cursor, func(ev client.Event) bool {
+		if ev.Name == "heard" {
+			var h client.Heard
+			_ = ev.Decode(&h)
+			heard = heard || h.Talk == talked.Talk
+			if follow && !asJSON {
+				e.printf("(you: %s)\n", h.Text)
+			}
+		}
+		if heard && asJSON {
+			raw, _ := json.Marshal(ev)
+			e.printf("%s\n", raw)
+		}
+		switch ev.Name {
+		case "say":
+			var said client.Say
+			_ = ev.Decode(&said)
+			if !heard {
+				return true
+			}
+			if !asJSON && said.Text != "" {
+				e.printf("%s\n", said.Text)
+			}
+			return follow || !said.TurnEnd
+		case "state":
+			var now client.State
+			_ = ev.Decode(&now)
+			if follow && !asJSON {
+				line := store.StateName(now.State)
+				if now.Ask != "" {
+					line += ": " + now.Ask
+				}
+				e.printf("(%s)\n", line)
+			}
+			// A dialog stops the wait, also one that comes before the master reads your words: the
+			// turn cannot end before you answer it. A question that ends the turn is no dialog.
+			if !follow && now.State == "needs" && e.dialog() {
+				waits = cmp.Or(now.Ask, "a dialog")
+				return false
+			}
+		}
+		return true
+	})
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("The master's turn did not end within %s", timeout)
+	case err == nil && waits != "":
+		return fmt.Errorf("The master waits for you: %s", waits)
+	}
+	return err
+}
+
+// dialog tells whether the master shows a dialog now, one that takes no typed reply.
+func (e *env) dialog() bool {
+	var out struct {
+		Task api.Task `json:"task"`
+	}
+	return e.client.Call("GET", "/api/master", nil, &out) == nil && !out.Task.CanReply
 }
 
 func cmdStart(e *env, p parsed) error {

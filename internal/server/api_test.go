@@ -413,6 +413,16 @@ func TestReply(t *testing.T) {
 	f.wantError(f.post(path, obj{"text": "no"}), 409)
 	eq(t, []any{len(f.tmux.pressed), len(f.tmux.typed)}, []any{0, 0})
 
+	// Escape takes a dialog down with no hook to say so: once the prompt is back, empty or with a dim
+	// suggestion in it, a reply is a message again.
+	f.hook("PreToolUse", "s1", obj{"tool_name": "AskUserQuestion", "tool_input": obj{"questions": []any{obj{"question": "A or B?"}}}})
+	for _, screen := range []string{interruptedScreen, "  ⎿  Interrupted · What should Claude do instead?\n\n" + rule + "\n❯ \n" + rule + "\n"} {
+		f.tmux.screen, f.tmux.sent, f.tmux.pressed, f.tmux.typed = screen, nil, nil, nil
+		f.ok(f.post(path, obj{"text": "do B"}))
+		eq(t, f.tmux.sent, []string{"%1|do B|"})
+		eq(t, []any{len(f.tmux.pressed), len(f.tmux.typed)}, []any{0, 0})
+	}
+
 	f.hook("PostToolUse", "s1", obj{"tool_name": "AskUserQuestion"})
 	f.tmux.fail = "pane is dead"
 	f.wantError(f.post(path, obj{"text": "x"}), 502)
@@ -970,4 +980,43 @@ func TestAdoptMovesASessionIntoTheBoardServer(t *testing.T) {
 	fresh := f.newTask(nil).str("id")
 	f.wantError(f.post("/api/tasks/"+fresh+"/adopt", nil), 409) // nothing to move yet
 	f.wantError(newFixture(t).post("/api/tasks/x/adopt", nil), 404)
+}
+
+func TestTheMasterMark(t *testing.T) {
+	f := newFixture(t)
+	f.st.CreateTask(store.Task{ID: "t-one", Title: "one"}, "you")
+	f.st.CreateTask(store.Task{ID: "t-two", Title: "two"}, "you")
+	f.wantError(f.get("/api/master"), 404)
+	f.wantError(f.do("PUT", "/api/master", obj{}), 400)
+	f.wantError(f.do("PUT", "/api/master", obj{"task": "t-nope"}), 404)
+	f.wantError(f.do("PUT", "/api/master", obj{"task": "t-"}), 409)
+	f.wantError(f.do("PUT", "/api/master", obj{"task": "self"}), 400)
+
+	got := f.ok(f.do("PUT", "/api/master", obj{"task": "t-on"})).data["task"].(obj)
+	eq(t, []any{got["id"], got["master"], got["tags"]}, []any{"t-one", true, []any{"default", "master"}})
+	eq(t, f.ok(f.get("/api/master")).data["task"].(obj)["id"], "t-one")
+	// One task at a time: the board shows the mark on the new one only.
+	f.ok(f.do("PUT", "/api/master", obj{"task": "t-two"}))
+	marked := map[string]bool{}
+	for _, task := range f.get("/api/tasks").data["tasks"].([]any) {
+		marked[task.(obj)["id"].(string)] = task.(obj)["master"].(bool)
+	}
+	eq(t, marked, map[string]bool{"t-one": false, "t-two": true})
+	// Your words by voice go to the master: a session never takes the mark from a task it does not drive,
+	// nor gives it to one, nor takes it off one.
+	f.live()
+	f.wantError(f.do("PUT", "/api/master", obj{"task": "self"}, "X-HC-Session", "s1"), 403)
+	f.wantError(f.do("DELETE", "/api/master", nil, "X-HC-Session", "s1"), 403)
+	f.wantError(f.do("PUT", "/api/master", obj{"task": "t-one"}, "X-HC-Agent", "1"), 403)
+	f.ok(f.patch("/api/tasks/t-two", obj{"parent": "s1"}))
+	f.ok(f.do("PUT", "/api/master", obj{"task": "t-two"}, "X-HC-Session", "s1"))
+	// From inside a session, self is its task.
+	f.ok(f.do("PUT", "/api/master", obj{"task": "self"}, "X-HC-Session", "s1"))
+	eq(t, f.ok(f.get("/api/master")).data["task"].(obj)["id"], "s1")
+	f.wantError(f.do("DELETE", "/api/master", nil, "X-HC-Task", "t-one"), 403)
+	f.wantError(f.do("PUT", "/api/master", obj{"task": "t-one"}, "X-HC-Session", "s1"), 403)
+	eq(t, f.ok(f.do("DELETE", "/api/master", nil, "X-HC-Session", "s1")).data, obj{"task": nil})
+	f.ok(f.do("PUT", "/api/master", obj{"task": "t-one"}))
+	eq(t, f.ok(f.do("DELETE", "/api/master", nil)).data, obj{"task": nil})
+	f.wantError(f.get("/api/master"), 404)
 }

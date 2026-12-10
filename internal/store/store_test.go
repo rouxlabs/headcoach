@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -332,5 +333,78 @@ func TestQuestionsGoWithTheirAsk(t *testing.T) {
 	}
 	if task, _ := st.Task("ask00001"); task.Asked() != nil {
 		t.Error("no questions parse to some")
+	}
+}
+
+func TestMasterMark(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, id := range []string{"first001", "second01", "cleared1"} {
+		if _, err := st.CreateTask(Task{ID: id, Title: id}, "you"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Exec("UPDATE tasks SET updated_at = 1 WHERE id = ?", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	master := func() string {
+		t.Helper()
+		task, err := st.Master()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if task == nil {
+			return ""
+		}
+		if task.UpdatedAt != 1 {
+			t.Errorf("the mark counted as activity: updated_at %v", task.UpdatedAt)
+		}
+		return task.ID
+	}
+	eq(t, master(), "")
+	if err := st.SetMaster("first001"); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, master(), "first001")
+	since, _ := st.Task("first001")
+	// Set again, it keeps when it became the master.
+	if err := st.SetMaster("first001"); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := st.Task("first001")
+	eq(t, again.MasterAt, since.MasterAt)
+	// One task at a time carries it.
+	if err := st.SetMaster("second01"); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, master(), "second01")
+	var marked int
+	st.QueryRow("SELECT count(*) FROM tasks WHERE master_at > 0").Scan(&marked)
+	eq(t, marked, 1)
+	// Moved on, it keeps its time; a task without the mark has none to give.
+	before, _ := st.Task("second01")
+	if err := st.MoveMaster("second01", "cleared1"); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, master(), "cleared1")
+	moved, _ := st.Task("cleared1")
+	eq(t, moved.MasterAt, before.MasterAt)
+	if err := st.MoveMaster("first001", "second01"); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, master(), "cleared1")
+	if err := st.ClearMaster(); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, master(), "")
+}
+
+func eq(t *testing.T, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %#v, want %#v", got, want)
 	}
 }

@@ -58,6 +58,7 @@ func cmdServe(e *env, p parsed) error {
 	defer close(loopsDone)
 	go daemon.RunSchedules(loopsDone)
 	go daemon.RunInbox(loopsDone)
+	go daemon.RunTalk(loopsDone)
 	if p.has("verbose") {
 		handler = logged(handler)
 	}
@@ -68,6 +69,7 @@ func cmdServe(e *env, p parsed) error {
 	}
 	// No write timeout: asking about a session takes as long as Claude Code takes to answer.
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ConnContext: server.ConnContext}
+	srv.RegisterOnShutdown(daemon.Shutdown) // the streams of what the master says end, so the daemon stops at once
 	log.Printf("hc %s serves %s, database %s", version.Version, cfg.URL(), cfg.DB)
 
 	stop := make(chan os.Signal, 1)
