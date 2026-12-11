@@ -242,7 +242,7 @@ func TestPrefixResolution(t *testing.T) {
 		f.wantError(f.post("/api/tasks/zzzz/"+action, obj{"text": "x"}), 404)
 	}
 	eq(t, f.task("aaaa1111-x").Title, "aaaa1111-x")
-	eq(t, f.do("DELETE", "/api/tasks/bbbb3", nil).data, obj{"deleted": "bbbb3333-x", "children": []any{}})
+	eq(t, f.do("DELETE", "/api/tasks/bbbb3", nil).data, obj{"deleted": "bbbb3333-x", "children": []any{}, "ended": []any{}})
 	eq(t, f.count("tasks"), 4)
 }
 
@@ -344,6 +344,102 @@ func TestHookNamesTheWindowOnce(t *testing.T) {
 	f.hook("UserPromptSubmit", next, obj{"prompt": "write the docs"}, "X-Tmux-Pane", "%9")
 	f.hook("UserPromptSubmit", next, obj{"prompt": "and the tests"}, "X-Tmux-Pane", "%9")
 	eq(t, f.tmux.renamed, []string{"%9|0a1b2c3d-PROJ-42", "%9|1b2c3d4e-cleared-session", "%9|1b2c3d4e-write-the-docs"})
+}
+
+// A task takes the name Claude Code gives its session, as /resume shows it, unless you named it in hc.
+func TestTitlesFromClaudeCode(t *testing.T) {
+	f := newFixture(t)
+	path := f.write("s1.jsonl", "")
+	f.hook("UserPromptSubmit", "s1", obj{"prompt": "look at PROJ-42 please", "transcript_path": path}, "X-Tmux-Pane", "%9")
+	appendTo(t, path, line(t, obj{"type": "ai-title", "aiTitle": "Investigate PROJ-42 crash"}))
+	f.hook("Stop", "s1", obj{"last_assistant_message": "Found it."}, "X-Tmux-Pane", "%9")
+	task := f.task("s1")
+	eq(t, []string{task.Title, task.Prompt}, []string{"Investigate PROJ-42 crash", "look at PROJ-42 please"})
+	eq(t, f.tmux.renamed[len(f.tmux.renamed)-1], "%9|s1-PROJ-42")
+	eq(t, f.ok(f.get("/api/tasks/s1")).data["prompt"], "look at PROJ-42 please") // kept for the panel and the details
+
+	appendTo(t, path, line(t, obj{"type": "custom-title", "customTitle": "crash hunt"})+
+		line(t, obj{"type": "ai-title", "aiTitle": "Later name"}))
+	f.hook("PreToolUse", "s1", obj{"tool_name": "Bash"}, "X-Tmux-Pane", "%9")
+	eq(t, f.task("s1").Title, "crash hunt")
+
+	// Renamed with t, or titled by hc new -t, it keeps that title.
+	f.ok(f.patch("/api/tasks/s1", obj{"title": "Mine"}))
+	appendTo(t, path, line(t, obj{"type": "custom-title", "customTitle": "theirs"}))
+	f.hook("PreToolUse", "s1", obj{"tool_name": "Bash"}, "X-Tmux-Pane", "%9")
+	eq(t, f.task("s1").Title, "Mine")
+	eq(t, f.task(f.newTask(obj{"title": "Given"}).str("id")).Titled, 1)
+	eq(t, f.task(f.newTask(nil).str("id")).Titled, 0)
+}
+
+// A long transcript takes time to read: the board goes on meanwhile, and what it did wins.
+func TestTitlesAreReadWithoutTheLock(t *testing.T) {
+	f := newFixture(t)
+	path := f.write("s1.jsonl", line(t, obj{"type": "ai-title", "aiTitle": "Older"}))
+	read, meanwhile := f.srv.ReadTitles, func() {}
+	f.srv.ReadTitles = func(path string, from int64) (transcript.Titles, int64) {
+		if !f.srv.mu.TryLock() {
+			t.Error("the lock is held while a transcript is read")
+			return read(path, from)
+		}
+		f.srv.mu.Unlock()
+		found, next := read(path, from)
+		then := meanwhile
+		meanwhile = func() {}
+		then()
+		return found, next
+	}
+	// A later event reads further before the first is done: its newer title stays.
+	meanwhile = func() {
+		appendTo(t, path, line(t, obj{"type": "ai-title", "aiTitle": "Newer"}))
+		f.hook("PreToolUse", "s1", obj{"tool_name": "Bash"})
+	}
+	f.hook("UserPromptSubmit", "s1", obj{"prompt": "hello", "transcript_path": path})
+	eq(t, f.task("s1").Title, "Newer")
+
+	// The task is deleted meanwhile: the event is not an error.
+	meanwhile = func() { f.ok(f.do("DELETE", "/api/tasks/s1", nil)) }
+	f.hook("PreToolUse", "s1", obj{"tool_name": "Bash"})
+	eq(t, f.count("tasks"), 0)
+}
+
+// A task from before, whose session never runs again, is named by the sweep.
+func TestNameOlderTasks(t *testing.T) {
+	f := newFixture(t)
+	path := f.write("s1.jsonl", line(t, obj{"type": "ai-title", "aiTitle": "Old work, named"}))
+	f.hook("UserPromptSubmit", "s1", obj{"prompt": "<pasted_content id=\"1\">", "transcript_path": f.write("other.jsonl", "")})
+	f.st.Exec("UPDATE sessions SET transcript_path = ? WHERE session_id = 's1'", path)
+	f.st.Exec("UPDATE tasks SET titled = -1")
+	given := f.newTask(obj{"title": "Given"}).str("id")
+	f.st.Exec("UPDATE tasks SET titled = -1 WHERE id = ?", given)
+	if err := f.srv.NameOlderTasks(); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, []any{f.task("s1").Title, f.task("s1").Titled}, []any{"Old work, named", 0})
+	eq(t, []any{f.task(given).Title, f.task(given).Titled}, []any{"Given", 1})
+}
+
+// The task a /clear opens shows on no board until its first prompt, and goes when its session ends first.
+func TestABlankTaskIsLeftOutOfTheBoard(t *testing.T) {
+	f := newFixture(t)
+	f.tmux.known["%9"] = true
+	f.hook("UserPromptSubmit", "s1", obj{"prompt": "first"}, "X-Tmux-Pane", "%9")
+	f.hook("SessionStart", "s2", obj{"source": "clear"}, "X-Tmux-Pane", "%9")
+	ids := func() []string {
+		out := []string{}
+		for _, t := range f.ok(f.get("/api/tasks")).data["tasks"].([]any) {
+			out = append(out, t.(map[string]any)["id"].(string))
+		}
+		return out
+	}
+	eq(t, ids(), []string{"s1"})
+	eq(t, f.ok(f.get("/api/tasks/s2")).data["title"], "Cleared session") // there, for whoever names it
+	f.hook("UserPromptSubmit", "s2", obj{"prompt": "second"}, "X-Tmux-Pane", "%9")
+	eq(t, ids(), []string{"s2", "s1"})
+
+	f.hook("SessionStart", "s3", obj{"source": "clear"}, "X-Tmux-Pane", "%9")
+	f.hook("SessionEnd", "s3", obj{"reason": "prompt_input_exit"}, "X-Tmux-Pane", "%9")
+	f.wantError(f.get("/api/tasks/s3"), 404)
 }
 
 func TestReply(t *testing.T) {
@@ -493,7 +589,7 @@ func TestDelete(t *testing.T) {
 	f := newFixture(t)
 	id := f.live()
 	f.hook("SubagentStart", "s1", obj{"agent_id": "a1", "agent_type": "Explore"})
-	eq(t, f.do("DELETE", "/api/tasks/"+id, nil).data, obj{"deleted": id, "children": []any{}})
+	eq(t, f.do("DELETE", "/api/tasks/"+id, nil).data, obj{"deleted": id, "children": []any{}, "ended": []any{}})
 	eq(t, []int{f.count("tasks"), f.count("history"), f.count("agents")}, []int{0, 0, 0})
 	eq(t, f.session("s1").TaskID, "")
 	f.wantError(f.get("/api/tasks/"+id), 404)
@@ -771,6 +867,32 @@ func TestHookEndpoint(t *testing.T) {
 }
 
 // --- parking -------------------------------------------------------------------------
+
+func TestATaskLeftWaitingWithNoSessionIsParked(t *testing.T) {
+	f := newFixture(t)
+	id := f.live()
+	f.hook("Stop", "s1", obj{"last_assistant_message": "Ship it?"})
+	// The pane dies without a SessionEnd: the next look at tmux parks the task, its question kept.
+	delete(f.tmux.known, "%1")
+	f.tmux.known["%9"] = true // your tmux still answers
+	f.srv.lastReconcile = 0
+	out := f.ok(f.get("/api/tasks"))
+	task := out.data["tasks"].([]any)[0].(map[string]any)
+	eq(t, []any{task["state"], task["last"], task["live"]}, []any{"parked", "Ship it?", false})
+	// A reply resumes it, as it does any closed task.
+	out = f.ok(f.post("/api/tasks/"+id+"/reply", obj{"text": "yes"}))
+	eq(t, []any{out.data["state"], out.data["live"]}, []any{"running", true})
+	eq(t, shellWords(t, f.tmux.windows[0].Command), []string{"claude-personal", "--resume", "s1", "--", "yes"})
+}
+
+// Parking by hand, or moving a session to the board's tmux, ends it on purpose: no move by the board in between.
+func TestParkingAWaitingTaskIsYours(t *testing.T) {
+	f := newPrivate(t)
+	id := f.live()
+	f.hook("Stop", "s1", obj{"last_assistant_message": "Ship it?"})
+	f.ok(f.patch("/api/tasks/"+id, obj{"state": "parked"}))
+	eq(t, f.history(id), []string{"running hook", "needs hook", "parked you"})
+}
 
 func TestParkingClosesThePaneAndStartResumesIt(t *testing.T) {
 	f := newFixture(t)

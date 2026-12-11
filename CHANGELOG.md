@@ -6,14 +6,16 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ### Added
 
-- the web board turns URLs into links that open in a new tab, bare ones included
-- the web task panel answers an `AskUserQuestion` dialog with a card: a button per option, checkboxes for a multi-select question, an Other field and one Send, also `POST /api/tasks/<id>/answer`, which from a session works only on the tasks it drives
-- one task can be the master, the task you talk to by voice: `hc master <task>` sets it, `hc master off` takes it off, the board and `hc ls` mark it ◆, the web board tags it `master`, and a `/clear` keeps it on the session
-- `hc talk "<text>"` says something to the master and prints what it says back until its turn ends, and `hc talk --follow` prints all it says; `POST /api/talk` and the `GET /api/talk/events` stream let a phone or a push-to-talk key do the same, the answer read aloud, a `heard` event telling where the answer to your words starts; it refuses when something covers the master's prompt, and says when your words were not delivered
+
+### Changed
+
+- a task whose change has shipped moves to Done without the review queue open: the daemon looks at the tasks in Review every 45 seconds, and still asks `gh` or `glab` at most every 2 minutes, only while the pull request is open
+- the web board folds `Parked` and `Done` to their name and count, in its columns, its list and on a phone: a tap opens one, and that browser keeps it open
+- a task left in `Needs me` moves to `Parked` once its last session ends, its question kept as its last line: it used to stay there for good, marked closed; `s` or a reply resumes it as before. One you moved there yourself, or the run of a schedule, stays
+- the task a `/clear` opens shows on no board, nor in `hc ls`, until its first prompt names it, and goes if its session ends before: each `/clear` used to leave a `Cleared session` card in `Backlog` for good
 
 ### Fixed
 
-- `hc reply` and `hc talk` reach a session again once Escape took its dialog down: they no longer say it shows a dialog when its prompt is back on screen
 
 ## [1.4.0] - 2026-11-30
 

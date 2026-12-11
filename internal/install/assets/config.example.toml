@@ -46,6 +46,10 @@ theme = "terminal"
 # with it, -C myidea means ~/code/myidea. A missing folder is created after a y/n prompt.
 # workdir = "~/code"
 
+# How long a task stays in sight in Done before the board hides it, as the h key does: a duration such as
+# "12h" or "90m", or 0 to keep them all in sight. A pinned task, or one you show again with h, stays.
+# done_hide_after = "12h"
+
 # Profile name = command that launches Claude Code for it.
 # A session whose CLAUDE_CONFIG_DIR ends with the profile name is filed under that profile.
 # With several accounts, name one profile per CLAUDE_CONFIG_DIR, for example:

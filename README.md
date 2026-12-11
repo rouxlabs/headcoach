@@ -19,12 +19,15 @@ The same board in the browser:
 ## What it does
 
 - every Claude Code session becomes a task on the board the moment you send its first prompt
+- a task takes the name Claude Code gives its session, the one `/resume` shows: the one `/rename` set, else the latest its model wrote, else its first prompt; a title you give in hc, with `t`, `hc new -t` or a schedule, stays; the details, `hc show` and the web panel keep the first prompt
 - a `/clear` you type closes the task as `Done` and starts a new one in `Backlog`, named by its first prompt; a compaction keeps the task, and so does `hc reset`
+- that new task shows on no board until its first prompt, and goes if its session ends before
 - each task shows its state: `Backlog`, `Running`, `Needs me`, `Review`, `Parked` or `Done`
 - `Waiting` is a running task that waits on its sub-agents or background jobs
 - a turn that ends on a question, or on an ask such as `Reply "go"` outside a plan, goes to `Needs me`
 - a turn that leaves a plan waiting for your go, or a change not committed, pushed or merged yet, goes to `Review`
 - any other finished turn goes to `Done`; an open board lights the task up green for a few seconds, then greys it
+- a task left in `Needs me` moves to `Parked` once its last session ends, its question kept as its last line; `s` or a reply resumes it; one you moved there yourself, or the run of a schedule, stays; a task in `Review` stays there
 - each task shows its context window, its tokens and its cost at API prices
 - sub-agents and background commands show up under their task
 - a task can drive other tasks: they show up under it, see [Coordinators](#coordinators)
@@ -82,7 +85,7 @@ Then:
 | `r` | reply to the session; on a question, the answer goes in its "Type something" option |
 | `n` | new session: its folder, its profile, then its title; `tab` lists the folders |
 | `c` | copy: a new session in the same folder, with the same profile |
-| `t` | rename |
+| `t` | rename; that title stays, whatever Claude Code names the session |
 | `A` | adopt a session from your own tmux |
 | `S` | schedules |
 | `R` | review queue: what waits on you in Review, `o` opens its pull request or its diff |
@@ -96,9 +99,9 @@ Then:
 | `/` | fuzzy filter by title, repo or task id: `hcfz` finds "headcoach fuzzy", the cursor goes to the best fit, the arrows move it as you type |
 | `:` | command line: `update` installs the latest release, `restart` restarts the daemon, `columns` opens the columns, `help`, `q` |
 | `u` | update: install the latest release, after its notes and a yes |
-| `h` | hide a Done task, or show a hidden one again; a Done task stays on the board, dimmed, until you hide it |
+| `h` | hide a Done task, or show a hidden one again; a Done task stays on the board, dimmed, until you hide it or `done_hide_after` passes, see [Configuration](#configuration) |
 | `d` | show or hide the hidden Done tasks |
-| `x` | delete from the board, with the tasks under it |
+| `x` | delete from the board, with the tasks under it; `k` in place of `y` ends their sessions in the board's tmux too, never one in yours or in Herdr |
 | `X` | delete from the board in 10 minutes, without a question; `X` again keeps it |
 | `v` | select: `space` ticks tasks, then `x`, `m`, `p` or `h` deletes, moves, parks or hides all of them after one y / n, `esc` leaves |
 | `?` | help |
@@ -108,6 +111,7 @@ Then:
 
 - `hc ls` lists the sessions and the limits
 - `hc ls --sort cost` puts the most expensive session first, `--sort idle` the most recently active one
+- `hc ls --orphans` lists the sessions of the board's tmux that belong to no task, such as one whose task was deleted, `hc rm --orphans` ends them, from you only, not from a session; `hc ls` says when there are some
 - `hc new -s "<prompt>"` starts a session in the current directory
 - `hc attach <id>` enters a session
 - `hc switch` lists the tasks you entered, the latest first, and enters the one you pick
@@ -127,7 +131,7 @@ Then:
 - `hc inbox [<id>]` lists what a task heard from the tasks it drives
 - `hc handoff [init | path] [<id>]` prints a task's handoff file, `hc reset <id>` starts it again from there
 - `hc team [<id>]` shows the tasks a task drives, where each stands, and what waits on you among them
-- `hc rm <id>` deletes a task from the board, with the tasks under it; the Claude sessions stay
+- `hc rm <id>` deletes a task from the board, with the tasks under it; the Claude sessions stay, unless `--kill` ends those in the board's tmux, never one in yours or in Herdr; from a session, only those of the tasks it drives; the web board's Delete offers the same
 - `hc pin <id>` pins a task to the top of the board, under those pinned before it, `hc unpin <id>` takes the pin off; `hc ls` marks its title with ▲, the web board tags it `pinned`, and its panel has a Pin to top button
 - `hc master <id>` makes a task the master, the one you talk to by voice, `hc master` prints it, `hc master off` takes the mark off; the board and `hc ls` mark its title with ◆, see [Talk by voice](#talk-by-voice)
 - `hc talk "<text>"` says something to the master and prints what it says back until its turn ends; `--no-wait` only sends, `--follow` prints all it says until you stop it
@@ -153,6 +157,7 @@ Then:
 - a session in tmux is driven through tmux, whatever `HERDR_*` variables that tmux was started with
 - a session you start yourself is tracked too, and stays where you started it
 - closing the board stops nothing
+- a session killed or crashed is closed within a minute, as its end would have closed it: the daemon looks for its process in the pid files Claude Code keeps in the `sessions` folder of its config dir; one that a tmux or Herdr pane still holds, or that is less than a minute old, stays
 - `private_tmux = false` opens the board's sessions as windows in your tmux instead
 - a session you start in a [Herdr](https://herdr.dev) pane is tracked with that pane, and the board shows `herdr` where it runs
 - a `/clear` or a compaction there is followed by its pane, as in tmux
@@ -235,10 +240,10 @@ Then:
 - commits on another branch with no pull request show `no PR yet`
 - `o` opens the pull request in the browser, or else the diff of the commits in git's pager
 - `enter` shows the task on the board
-- a task whose change has shipped moves to Done when the queue is read
+- a task whose change has shipped moves to Done: the daemon looks every 45 seconds, queue open or not, whether the task's session has ended or not
 - shipped is pushed to the default branch by the task, with nothing left to commit
 - or merged, through a pull request the task opened or that holds its commits
-- the queue asks `gh` or `glab` about a pull request only while it is open, at most every 2 minutes
+- the daemon asks `gh` or `glab` about a pull request only while it is open, at most every 2 minutes
 - the last line: how long a task waited in Review on average, and the average cost of a task Done, over 7 days
 
 ## Coordinators
@@ -334,6 +339,7 @@ Then:
 - a code works once, and five wrong codes cancel it
 - the phone keeps a token in a cookie; the daemon keeps only its hash
 - on a phone the board is one list grouped by state, `Needs me` first, and a task opens full screen with the reply box and the keys for its question above the keyboard, or the card of an `AskUserQuestion` dialog
+- the web board folds `Parked` and `Done` to their name and count, in its columns, its list and on a phone; a tap opens one, and that browser keeps it open
 - `hc devices` lists the paired devices, `hc devices rm phone` unpairs one
 - a device that does not reach the board for 90 days is unpaired on its own, and needs a new code
 - hooks and pairing stay on the computer: a paired device cannot pair another
@@ -374,6 +380,7 @@ Then:
 - `test_pattern` names the commands that run tests, for the review queue, by default `make check`, `go test`, `npm test`, `pytest` and the like; `""` turns it off
 - `persona_pattern` names the skills that count as a persona, by default `(^|[-_])(developer|reviewer|architect|researcher|planner|tester)($|[-_])`
 - `workdir = "~/code"` makes `hc new -C myidea` mean `~/code/myidea`
+- `done_hide_after = "12h"` hides a task that has been in Done that long, as `h` does; `0` never does; a pinned task, or one you showed again with `h`, stays
 - a `--dir` folder that does not exist yet is created after a y/n prompt
 
 ## Uninstall
