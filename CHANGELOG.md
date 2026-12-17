@@ -17,6 +17,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ### Fixed
 
+- in a session of the board's tmux, the first turn of the mouse wheel up scrolls back 5 lines: it used to only enter copy mode, and the text moved from the second
 
 ## [1.4.0] - 2026-11-30
 
