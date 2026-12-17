@@ -6,6 +6,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ### Added
 
+- an open task on the terminal board underlines the ids of the tasks it names, such as the tasks a coordinator says it created: `tab` picks one, `enter` opens it on the board, Done tasks too, and with `mouse = true` in the config a click opens it
 
 ### Changed
 
