@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/rouxlabs/headcoach/internal/install"
+	"github.com/rouxlabs/headcoach/internal/tmux"
 	"github.com/rouxlabs/headcoach/internal/update"
 	"github.com/rouxlabs/headcoach/internal/version"
 )
@@ -26,7 +27,8 @@ func cmdUpdate(e *env, p parsed) error {
 		e.printf("hc %s is the latest release\n", current)
 		return nil
 	}
-	e.printf("hc %s -> %s  %s\n\n%s\n\n", current, rel.Tag, rel.URL, strings.TrimSpace(rel.Notes))
+	// The notes come from GitHub: no escape in them acts on your terminal.
+	e.printf("hc %s -> %s  %s\n\n%s\n\n", current, rel.Tag, tmux.Plain(rel.URL), tmux.Plain(strings.TrimSpace(rel.Notes)))
 	if !p.has("yes") && !confirmUpdate(e, "Install "+rel.Tag+"?") {
 		return fmt.Errorf("not updated")
 	}

@@ -24,7 +24,7 @@ func TestUpdate(t *testing.T) {
 
 	latest := "v0.2.0"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"tag_name":"` + latest + `","body":"- the notes","html_url":"https://example.com/r"}`))
+		w.Write([]byte(`{"tag_name":"` + latest + `","body":"- the notes\u001b]52;c;cHduZWQ=\u0007","html_url":"https://example.com/r"}`))
 	}))
 	t.Cleanup(srv.Close)
 	api := update.APIURL
@@ -48,6 +48,9 @@ func TestUpdate(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "hc v0.2.0 -> v0.3.0") || !strings.Contains(out, "- the notes") ||
 		asked != "Install v0.3.0?" || !strings.Contains(errOut, "not updated") {
 		t.Errorf("declined update gave %d %q %q, asked %q", code, out, errOut, asked)
+	}
+	if strings.ContainsAny(out, "\x1b\x07") {
+		t.Errorf("the notes reached the terminal with their escapes: %q", out)
 	}
 	if after, _ := os.Stat(exe); !after.ModTime().Equal(before.ModTime()) {
 		t.Error("the binary changed without a yes")

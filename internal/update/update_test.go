@@ -75,6 +75,40 @@ func TestDownloadRefusesABadSum(t *testing.T) {
 	}
 }
 
+func TestDownloadRefusesASumThatIsNoSHA256(t *testing.T) {
+	fake(t, "new binary", "../../etc")
+	if _, err := Download("v1.3.0", "linux", "arm64", "hc/v1.2.0"); err == nil || !strings.Contains(err.Error(), "holds no SHA-256") {
+		t.Errorf("a sum that is no SHA-256 was taken: %v", err)
+	}
+}
+
+func TestDownloadStopsAtItsCap(t *testing.T) {
+	big := strings.Repeat("x", 2048)
+	sum := sha256.Sum256([]byte(big))
+	fake(t, big, hex.EncodeToString(sum[:]))
+	saved := maxDownload
+	maxDownload = 1024
+	t.Cleanup(func() { maxDownload = saved })
+	if _, err := Download("v1.3.0", "linux", "arm64", "hc/v1.2.0"); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("a download past the cap was read: %v", err)
+	}
+}
+
+func TestADownloadStaysOnHTTPS(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("evil")) }))
+	t.Cleanup(plain.Close)
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/hc", http.StatusFound)
+	}))
+	t.Cleanup(secure.Close)
+	req, _ := http.NewRequest("GET", secure.URL+"/hc", nil)
+	c := client()
+	c.Transport = secure.Client().Transport
+	if _, err := c.Do(req); err == nil || !strings.Contains(err.Error(), "off https") {
+		t.Errorf("a redirect from https to http was followed: %v", err)
+	}
+}
+
 func TestReplace(t *testing.T) {
 	dir := t.TempDir()
 	real := filepath.Join(dir, "hc-real")
