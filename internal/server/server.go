@@ -260,6 +260,9 @@ func (s *Server) Handler() http.Handler {
 	for name, file := range staticFiles {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", file.kind)
+			// An icon opened on its own runs nothing, and a browser takes each file for what it says it is.
+			w.Header().Set("Content-Security-Policy", "default-src 'none'")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
 			_, _ = w.Write(file.data)
 		})
 	}

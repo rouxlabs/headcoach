@@ -60,8 +60,12 @@ func TestRemoteNeedsAPairedDevice(t *testing.T) {
 	}
 	// The page and what installs it load, so the page can ask for the code.
 	for _, path := range []string{"/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png"} {
-		if res := f.fromPhone("GET", path, nil); res.status != 200 {
+		res := f.fromPhone("GET", path, nil)
+		if res.status != 200 {
 			t.Errorf("%s: %d", path, res.status)
+		}
+		if res.header.Get("X-Content-Type-Options") != "nosniff" || res.header.Get("Content-Security-Policy") == "" {
+			t.Errorf("%s comes without nosniff or a policy: %v", path, res.header)
 		}
 	}
 	// Hooks and the pairing of devices stay on the computer, even for a paired device.
