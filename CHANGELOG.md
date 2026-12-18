@@ -17,6 +17,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ### Fixed
 
+- a request that crashed inside the daemon left the board stuck until a restart: every other request waited for good
 
 ## [1.4.0] - 2026-11-30
 

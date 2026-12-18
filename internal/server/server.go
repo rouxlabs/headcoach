@@ -189,15 +189,21 @@ func writeError(w http.ResponseWriter, status int, message string) {
 
 type handler func(r *http.Request) (any, error)
 
+// serially runs h under the board's lock, and lets it go when h panics: net/http recovers the panic,
+// and a lock left held would stop every other request until a restart.
+func (s *Server) serially(h handler, r *http.Request) (any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return h(r)
+}
+
 // Handler returns the HTTP handler of the daemon.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	// locked handlers run one at a time.
 	locked := func(pattern string, h handler) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			s.mu.Lock()
-			value, err := h(r)
-			s.mu.Unlock()
+			value, err := s.serially(h, r)
 			respond(w, value, err)
 		})
 	}

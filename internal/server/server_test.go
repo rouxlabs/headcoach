@@ -440,3 +440,16 @@ func (f *fixture) newTask2(extra obj) response {
 	}
 	return f.post("/api/tasks", data)
 }
+
+func TestAPanicLetsTheBoardLockGo(t *testing.T) {
+	s := &Server{}
+	r := httptest.NewRequest("GET", "/", nil)
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = s.serially(func(*http.Request) (any, error) { panic("boom") }, r)
+	}()
+	if !s.mu.TryLock() {
+		t.Fatal("the lock is still held after a handler panicked")
+	}
+	s.mu.Unlock()
+}
