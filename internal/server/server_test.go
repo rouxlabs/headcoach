@@ -453,3 +453,19 @@ func TestAPanicLetsTheBoardLockGo(t *testing.T) {
 	}
 	s.mu.Unlock()
 }
+
+func TestAHookNamesOnlyAPaneIDAndASocketPath(t *testing.T) {
+	f := newFixture(t)
+	f.hook("SessionStart", "s1", obj{"cwd": f.tmp}, "X-Tmux-Pane", "%1;", "X-Tmux-Socket", "/tmp/tmux.sock")
+	if s := f.session("s1"); s.Pane != "" || s.Socket != "" {
+		t.Errorf("a pane that ends the tmux command was kept: %q %q", s.Pane, s.Socket)
+	}
+	f.hook("SessionStart", "s2", obj{"cwd": f.tmp}, "X-Tmux-Pane", "%2", "X-Tmux-Socket", "/tmp/tmux.sock;")
+	if s := f.session("s2"); s.Pane != "%2" || s.Socket != "" {
+		t.Errorf("pane %q, socket %q: want the pane without the socket", s.Pane, s.Socket)
+	}
+	f.hook("SessionStart", "s3", obj{"cwd": f.tmp}, "X-Herdr-Pane", "w1:p1", "X-Herdr-Socket", "herdr.sock")
+	if s := f.session("s3"); s.HerdrPane != "" || s.HerdrSocket != "" {
+		t.Errorf("a relative Herdr socket was kept: %q %q", s.HerdrPane, s.HerdrSocket)
+	}
+}

@@ -1034,22 +1034,35 @@ func (s *Server) retitle(taskID, sid string) error {
 	return err
 }
 
+// paneID is the shape of a tmux pane id, as TMUX_PANE gives it.
+var paneID = regexp.MustCompile(`^%[0-9]+$`)
+
+// socketPath says whether a socket a hook names is an absolute path, with no control character and no ; at
+// its end.
+func socketPath(path string) bool {
+	return filepath.IsAbs(path) && !strings.HasSuffix(path, ";") && !strings.ContainsFunc(path, unicode.IsControl)
+}
+
 func (s *Server) hook(r *http.Request) (any, error) {
 	payload, err := body(r)
 	if err != nil {
 		return nil, err
 	}
 	origin := board.Origin{
-		Pane:      r.Header.Get("X-Tmux-Pane"),
 		ConfigDir: r.Header.Get("X-Config-Dir"),
 		TaskHint:  r.Header.Get("X-HC-Task"),
 	}
-	if socket := r.Header.Get("X-Tmux-Socket"); origin.Pane != "" && socket != "" {
+	// The pane and the socket go on tmux's command line later: tmux reads a ; that ends an argument as the end
+	// of its command, so a pane is only a pane id and a socket only a path.
+	if pane := r.Header.Get("X-Tmux-Pane"); paneID.MatchString(pane) {
+		origin.Pane = pane
+	}
+	if socket := r.Header.Get("X-Tmux-Socket"); origin.Pane != "" && socketPath(socket) {
 		origin.Socket = config.RealPath(socket)
 	}
 	// Herdr takes TMUX out of its panes: in a tmux pane, the Herdr variables are those tmux was started with.
-	if pane, socket := r.Header.Get("X-Herdr-Pane"), r.Header.Get("X-Herdr-Socket"); pane != "" && socket != "" &&
-		origin.Pane == "" {
+	if pane, socket := r.Header.Get("X-Herdr-Pane"), r.Header.Get("X-Herdr-Socket"); pane != "" && socketPath(socket) &&
+		!strings.ContainsFunc(pane, unicode.IsControl) && origin.Pane == "" {
 		origin.HerdrPane, origin.HerdrSocket = pane, config.RealPath(socket)
 	}
 	named := "" // the window name of the session's task before this event
