@@ -23,6 +23,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 - the daemon takes from a hook only a tmux pane id and an absolute socket path: a pane ending in `;` would have ended the tmux command the daemon ran with it, and started another
 - the hooks and the status line script send the token only to a daemon on this computer, as `hc` does: an `HC_URL` naming another host gets the event without it
 - `hc update` prints the release notes without the escapes a terminal acts on, stays on https when GitHub redirects the download, stops a download past 256 MiB, takes from `SHA256SUMS` only a real SHA-256, and writes the new binary to disk before it replaces the old one
+- a device that sent a request slowly, such as a phone on a weak connection, held up every other client of the board until it was done
 
 ## [1.4.0] - 2026-11-30
 

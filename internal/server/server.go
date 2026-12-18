@@ -3,10 +3,12 @@
 package server
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net/http"
@@ -203,6 +205,18 @@ func (s *Server) Handler() http.Handler {
 	// locked handlers run one at a time.
 	locked := func(pattern string, h handler) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			// The body is read before the lock: a client that sends it slowly holds up no one else.
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				var big *http.MaxBytesError
+				if errors.As(err, &big) {
+					respond(w, nil, fail(http.StatusRequestEntityTooLarge, "The request body is too large"))
+				} else {
+					respond(w, nil, fail(http.StatusBadRequest, "The request body was cut short"))
+				}
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
 			value, err := s.serially(h, r)
 			respond(w, value, err)
 		})
