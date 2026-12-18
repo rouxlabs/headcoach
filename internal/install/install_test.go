@@ -456,6 +456,41 @@ func TestScriptsSendTheTokenFromItsFile(t *testing.T) {
 	if sent := read(t, args); !strings.Contains(sent, "\n@"+state+"/token\n") || strings.Contains(sent, "Bearer") {
 		t.Errorf("curl was given %s", sent)
 	}
+
+	// The token goes to a daemon on this computer only, whatever HC_URL says.
+	for _, url := range []string{"http://localhost:7337", "http://[::1]:7337", "http://127.0.0.1"} {
+		cmd := exec.Command(filepath.Join(tmp, "default-data", "hc-hook.sh"))
+		cmd.Stdin = strings.NewReader("{}")
+		cmd.Env = []string{"PATH=" + filepath.Join(tmp, "bin") + ":/usr/bin:/bin", "HC_STATE_DIR=" + state, "HC_URL=" + url}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		if sent := read(t, args); !strings.Contains(sent, "\n@"+state+"/token\n") {
+			t.Errorf("no token for %s: %s", url, sent)
+		}
+	}
+	for _, url := range []string{"https://example.com", "http://127.0.0.1.example.com", "http://127.0.0.1:7337@example.com", "http://localhostx"} {
+		for _, name := range []string{"hc-hook.sh", "hc-status.sh"} {
+			os.Remove(args)
+			cmd := exec.Command(filepath.Join(tmp, "default-data", name))
+			cmd.Stdin = strings.NewReader("{}")
+			cmd.Env = []string{"PATH=" + filepath.Join(tmp, "bin") + ":/usr/bin:/bin", "HC_STATE_DIR=" + state, "HC_URL=" + url}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			var sent string
+			for range 50 { // the status script sends in the background
+				if raw, err := os.ReadFile(args); err == nil && strings.Contains(string(raw), "/api/") {
+					sent = string(raw)
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if !strings.Contains(sent, "\n@/dev/null\n") || strings.Contains(sent, state) {
+				t.Errorf("%s sent the token to %s: %s", name, url, sent)
+			}
+		}
+	}
 }
 
 func modeOf(t *testing.T, path string) os.FileMode {

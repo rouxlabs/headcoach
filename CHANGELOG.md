@@ -21,6 +21,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 - `hc install` keeps its copy of your Claude Code settings, `settings.json.hc-backup`, readable by you only, an older copy too: the settings may hold API keys, and the copy was open to the other accounts of the computer. A `config.toml` or a `settings.json` it creates is yours only as well
 - `hc service install` on Linux leaves out of the systemd unit an environment value with a newline, which could add a line of its own to the unit, and keeps a `%` or a `$` as text
 - the daemon takes from a hook only a tmux pane id and an absolute socket path: a pane ending in `;` would have ended the tmux command the daemon ran with it, and started another
+- the hooks and the status line script send the token only to a daemon on this computer, as `hc` does: an `HC_URL` naming another host gets the event without it
 
 ## [1.4.0] - 2026-11-30
 

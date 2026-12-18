@@ -7,6 +7,13 @@
 # there, so it never shows on a command line. Without it, the daemon still knows a hook that runs as you.
 token="${HC_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/headcoach}/token"
 [ -r "$token" ] || token=/dev/null
+url="${HC_URL:-http://127.0.0.1:7337}"
+# The token goes only to a daemon on this computer, as hc sends it: HC_URL may name another host.
+case "$url" in
+  *@*) token=/dev/null ;;
+  http://127.0.0.1 | http://127.0.0.1[:/]* | http://localhost | http://localhost[:/]* | http://\[::1\] | http://\[::1\][:/]*) ;;
+  *) token=/dev/null ;;
+esac
 curl -s -m 2 -o /dev/null -X POST \
   -H @"$token" \
   -H 'Content-Type: application/json' \
@@ -16,5 +23,5 @@ curl -s -m 2 -o /dev/null -X POST \
   -H "X-Herdr-Socket: ${HERDR_SOCKET_PATH:-}" \
   -H "X-Config-Dir: ${CLAUDE_CONFIG_DIR:-}" \
   -H "X-HC-Task: ${HC_TASK:-}" \
-  --data-binary @- "${HC_URL:-http://127.0.0.1:7337}/api/hook" 2>/dev/null
+  --data-binary @- "$url/api/hook" 2>/dev/null
 exit 0

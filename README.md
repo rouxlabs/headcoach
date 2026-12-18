@@ -331,7 +331,7 @@ Then:
 - another account on the computer, or a proxy that passes on the requests of other devices, as `tailscale serve` does, gets nothing without a pairing
 - a tunnel or port forward you open yourself lets in, as you, whoever reaches its other end
 - the daemon tells who runs a client on Linux and macOS; a browser it cannot place, such as a Windows one for hc in WSL, logs in once with `hc open`
-- the token works from this computer only: through a proxy, a request needs a paired device, token or not, and `hc` sends it to a daemon on this computer only
+- the token works from this computer only: through a proxy, a request needs a paired device, token or not, and `hc`, the hooks and the status line script send it to a daemon on this computer only
 - [Tailscale Serve](https://tailscale.com/kb/1312/serve) puts it on HTTPS inside your tailnet: `tailscale serve --bg 7337`
 - when the computer already serves HTTPS on 443, give Serve another port instead: `tailscale serve --bg --https=7443 7337`, and the board's address ends in `:7443`
 - Serve routes add up: `tailscale serve --https=443 off` removes one already on 443
