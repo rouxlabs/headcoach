@@ -18,6 +18,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 ### Fixed
 
 - a request that crashed inside the daemon left the board stuck until a restart: every other request waited for good
+- `hc install` keeps its copy of your Claude Code settings, `settings.json.hc-backup`, readable by you only, an older copy too: the settings may hold API keys, and the copy was open to the other accounts of the computer. A `config.toml` or a `settings.json` it creates is yours only as well
 
 ## [1.4.0] - 2026-11-30
 

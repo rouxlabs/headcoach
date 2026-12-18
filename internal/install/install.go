@@ -228,7 +228,8 @@ func EditSettings(configDir string, remove bool) (string, bool, error) {
 		return path, false, err
 	}
 	if text != "" {
-		if err := os.WriteFile(filepath.Join(configDir, "settings.json.hc-backup"), raw, 0o644); err != nil {
+		// The settings may hold API keys in their env block: the copy is readable by you only.
+		if err := writePrivate(filepath.Join(configDir, "settings.json.hc-backup"), raw); err != nil {
 			return path, false, err
 		}
 	}
@@ -237,7 +238,15 @@ func EditSettings(configDir string, remove bool) (string, bool, error) {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		target = resolved
 	}
-	return path, true, os.WriteFile(target, []byte(out), 0o644)
+	return path, true, os.WriteFile(target, []byte(out), 0o600) // an existing file keeps its mode
+}
+
+// writePrivate writes a file readable by you only, an existing one too.
+func writePrivate(path string, data []byte) error {
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }
 
 // --- config file ---------------------------------------------------------------------
@@ -256,7 +265,7 @@ func InitConfig() (string, bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return path, false, err
 	}
-	return path, true, os.WriteFile(path, example, 0o644)
+	return path, true, os.WriteFile(path, example, 0o600) // its profiles may carry a key in a command
 }
 
 // --- login service -------------------------------------------------------------------

@@ -141,6 +141,9 @@ func TestInstallAddsEveryEventAndKeepsOtherHooks(t *testing.T) {
 	if read(t, filepath.Join(dir, "settings.json.hc-backup")) != before {
 		t.Error("the backup is not the file as it was")
 	}
+	if mode := modeOf(t, filepath.Join(dir, "settings.json.hc-backup")); mode != 0o600 {
+		t.Errorf("the backup is %o, want 600: the settings may hold API keys", mode)
+	}
 
 	// Uninstalling gives the file back, byte for byte.
 	if !edit(t, dir, true) || read(t, filepath.Join(dir, "settings.json")) != strings.Replace(before, strings.ReplaceAll(other, "\n", ""),
@@ -241,6 +244,9 @@ func TestConfigInitWritesOnce(t *testing.T) {
 	}
 	if !strings.Contains(read(t, path), "[profiles]") {
 		t.Error("the example config is not the one packaged")
+	}
+	if mode := modeOf(t, path); mode != 0o600 {
+		t.Errorf("the config is %o, want 600", mode)
 	}
 	write(t, path, "port = 9999\n")
 	if _, created, _ := InitConfig(); created || read(t, path) != "port = 9999\n" {
@@ -433,5 +439,30 @@ func TestScriptsSendTheTokenFromItsFile(t *testing.T) {
 	}
 	if sent := read(t, args); !strings.Contains(sent, "\n@"+state+"/token\n") || strings.Contains(sent, "Bearer") {
 		t.Errorf("curl was given %s", sent)
+	}
+}
+
+func modeOf(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().Perm()
+}
+
+func TestABackupLeftOpenBecomesPrivate(t *testing.T) {
+	tmp := isolate(t)
+	dir := filepath.Join(tmp, "claude")
+	write(t, filepath.Join(dir, "settings.json"), "{}\n")
+	write(t, filepath.Join(dir, "settings.json.hc-backup"), "{}\n")
+	if err := os.Chmod(filepath.Join(dir, "settings.json.hc-backup"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !edit(t, dir, false) {
+		t.Fatal("nothing changed")
+	}
+	if mode := modeOf(t, filepath.Join(dir, "settings.json.hc-backup")); mode != 0o600 {
+		t.Errorf("an older backup stays %o", mode)
 	}
 }
