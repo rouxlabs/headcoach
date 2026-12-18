@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/rouxlabs/headcoach/internal/config"
 	"github.com/rouxlabs/headcoach/internal/sh"
@@ -382,7 +383,8 @@ func launcher() (string, error) {
 func serviceEnv() [][2]string {
 	var env [][2]string
 	for _, name := range keptEnv {
-		if value := os.Getenv(name); value != "" {
+		// A newline would end the line of a systemd unit and start a directive of its own.
+		if value := os.Getenv(name); value != "" && !strings.ContainsFunc(value, unicode.IsControl) {
 			env = append(env, [2]string{name, value})
 		}
 	}
@@ -439,15 +441,16 @@ func systemdUnit() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// systemd reads % as a specifier, and $ as a variable on ExecStart: both are doubled to stay text.
 	quote := func(value string) string {
-		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`
+		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`).Replace(value) + `"`
 	}
 	var env strings.Builder
 	for _, kv := range serviceEnv() {
 		env.WriteString("Environment=" + quote(kv[0]+"="+kv[1]) + "\n")
 	}
 	return "[Unit]\nDescription=headcoach: a task board for Claude Code sessions\n\n" +
-		"[Service]\nExecStart=" + quote(program) + "\n" + env.String() +
+		"[Service]\nExecStart=" + strings.ReplaceAll(quote(program), "$", "$$") + "\n" + env.String() +
 		"Restart=on-failure\nRestartSec=2\n\n" +
 		"[Install]\nWantedBy=default.target\n", nil
 }

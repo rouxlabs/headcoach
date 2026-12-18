@@ -364,6 +364,22 @@ func TestServiceInstallRestartUninstall(t *testing.T) {
 	}
 }
 
+func TestSystemdUnitKeepsOddValuesAsText(t *testing.T) {
+	isolate(t)
+	t.Setenv("HC_PORT", "7337\nExecStartPre=/bin/sh -c id")
+	t.Setenv("HC_DB", "/tmp/100%h.db")
+	unit, err := systemdUnit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(unit, "ExecStartPre") || strings.Contains(unit, "HC_PORT") {
+		t.Errorf("a value with a newline made it into the unit:\n%s", unit)
+	}
+	if !strings.Contains(unit, `Environment="HC_DB=/tmp/100%%h.db"`) {
+		t.Errorf("a %% is not doubled:\n%s", unit)
+	}
+}
+
 func TestUnsupportedPlatform(t *testing.T) {
 	fakeManager(t, "windows")
 	if _, err := Manager(); err == nil || !strings.Contains(err.Error(), "hc serve") {
