@@ -24,6 +24,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 - the hooks and the status line script send the token only to a daemon on this computer, as `hc` does: an `HC_URL` naming another host gets the event without it
 - `hc update` prints the release notes without the escapes a terminal acts on, stays on https when GitHub redirects the download, stops a download past 256 MiB, takes from `SHA256SUMS` only a real SHA-256, and writes the new binary to disk before it replaces the old one
 - a device that sent a request slowly, such as a phone on a weak connection, held up every other client of the board until it was done
+- the daemon warns in its log when `host` makes it serve plain HTTP beyond this computer and a tailnet: what a phone sends, its cookie too, would cross that network as it is
 
 ## [1.4.0] - 2026-11-30
 

@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -72,6 +73,10 @@ func cmdServe(e *env, p parsed) error {
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ConnContext: server.ConnContext}
 	srv.RegisterOnShutdown(daemon.Shutdown) // the streams of what the master says end, so the daemon stops at once
 	log.Printf("hc %s serves %s, database %s", version.Version, cfg.URL(), cfg.DB)
+	if openNetwork(cfg.Host) {
+		log.Printf("host %s serves plain HTTP: what a phone sends, its cookie too, crosses that network as it is. "+
+			"Reach the board from another device through tailscale serve instead", cfg.Host)
+	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
@@ -126,3 +131,26 @@ func (w *statusWriter) WriteHeader(status int) {
 
 // Unwrap lets an attach take the connection over: a WebSocket hijacks it from the writer underneath.
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// tailnet holds the addresses of a Tailscale network, whose traffic WireGuard encrypts.
+var tailnet = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")}
+
+// openNetwork says whether the daemon listens where plain HTTP crosses a network: not loopback, not a tailnet.
+func openNetwork(host string) bool {
+	if host == "localhost" {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return true // a name, or every address
+	}
+	if ip.IsLoopback() {
+		return false
+	}
+	for _, p := range tailnet {
+		if p.Contains(ip.Unmap()) {
+			return false
+		}
+	}
+	return true
+}
