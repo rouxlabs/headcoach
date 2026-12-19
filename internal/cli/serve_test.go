@@ -31,3 +31,14 @@ func TestLoggedLetsAWebSocketThrough(t *testing.T) {
 		t.Fatalf("got %v, want a normal close", err)
 	}
 }
+
+func TestOpenNetworkIsWhereHTTPCrossesAsItIs(t *testing.T) {
+	for host, want := range map[string]bool{
+		"127.0.0.1": false, "::1": false, "localhost": false, "100.101.102.103": false, "fd7a:115c:a1e0::1": false,
+		"0.0.0.0": true, "192.168.1.20": true, "::": true, "board.example.com": true,
+	} {
+		if got := openNetwork(host); got != want {
+			t.Errorf("openNetwork(%q) = %v, want %v", host, got, want)
+		}
+	}
+}

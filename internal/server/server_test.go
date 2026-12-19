@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rouxlabs/headcoach/internal/config"
 	"github.com/rouxlabs/headcoach/internal/herdr"
@@ -439,4 +441,65 @@ func (f *fixture) newTask2(extra obj) response {
 		data[k] = v
 	}
 	return f.post("/api/tasks", data)
+}
+
+func TestAPanicLetsTheBoardLockGo(t *testing.T) {
+	s := &Server{}
+	r := httptest.NewRequest("GET", "/", nil)
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = s.serially(func(*http.Request) (any, error) { panic("boom") }, r)
+	}()
+	if !s.mu.TryLock() {
+		t.Fatal("the lock is still held after a handler panicked")
+	}
+	s.mu.Unlock()
+}
+
+func TestAHookNamesOnlyAPaneIDAndASocketPath(t *testing.T) {
+	f := newFixture(t)
+	f.hook("SessionStart", "s1", obj{"cwd": f.tmp}, "X-Tmux-Pane", "%1;", "X-Tmux-Socket", "/tmp/tmux.sock")
+	if s := f.session("s1"); s.Pane != "" || s.Socket != "" {
+		t.Errorf("a pane that ends the tmux command was kept: %q %q", s.Pane, s.Socket)
+	}
+	f.hook("SessionStart", "s2", obj{"cwd": f.tmp}, "X-Tmux-Pane", "%2", "X-Tmux-Socket", "/tmp/tmux.sock;")
+	if s := f.session("s2"); s.Pane != "%2" || s.Socket != "" {
+		t.Errorf("pane %q, socket %q: want the pane without the socket", s.Pane, s.Socket)
+	}
+	f.hook("SessionStart", "s3", obj{"cwd": f.tmp}, "X-Herdr-Pane", "w1:p1", "X-Herdr-Socket", "herdr.sock")
+	if s := f.session("s3"); s.HerdrPane != "" || s.HerdrSocket != "" {
+		t.Errorf("a relative Herdr socket was kept: %q %q", s.HerdrPane, s.HerdrSocket)
+	}
+}
+
+func TestASlowBodyHoldsUpNoOneElse(t *testing.T) {
+	f := newFixture(t)
+	slow, writer := io.Pipe()
+	req := httptest.NewRequest("POST", "http://127.0.0.1:7337/api/tasks", slow)
+	req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 7337}))
+	req.RemoteAddr = "127.0.0.1:50000"
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Content-Type", "application/json")
+	done := make(chan int)
+	go func() {
+		w := httptest.NewRecorder()
+		f.h.ServeHTTP(w, req)
+		done <- w.Code
+	}()
+	_, _ = writer.Write([]byte(`{"prompt": `)) // the rest has not come yet
+	answered := make(chan struct{})
+	go func() {
+		f.ok(f.get("/api/tasks"))
+		close(answered)
+	}()
+	select {
+	case <-answered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a request waited on another one's slow body")
+	}
+	_, _ = writer.Write([]byte(`"slow", "cwd": "` + f.tmp + `"}`))
+	writer.Close()
+	if code := <-done; code != http.StatusOK {
+		t.Errorf("the slow request got %d", code)
+	}
 }

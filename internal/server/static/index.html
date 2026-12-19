@@ -654,9 +654,9 @@ function litAttrs(t) {
 
 function cardHtml(t) {
   const body = t.state === "needs" && t.ask ? `<div class="ask">${linkify(t.ask)}</div>` : `<div class="last">${linkify(t.last)}</div>`;
-  return `<div class="card s-${t.state}"${litAttrs(t)} draggable="true" tabindex="0" role="button" data-id="${t.id}">
+  return `<div class="card s-${t.state}"${litAttrs(t)} draggable="true" tabindex="0" role="button" data-id="${esc(t.id)}">
     <div class="title"><span>${esc(t.title)}</span>${whereHtml(t)}${closed(t) ? `<span class="chip closed">closed</span>` : ""}</div>
-    <div class="meta mono"><span>${t.short}</span>${repoHtml(t)}<span title="Since the task started">${human(t.age)}</span><span class="idle" title="Since the last activity">idle ${human(t.idle)}</span>${ctxHtml(t.context)}${tokensHtml(t.tokens)}${costHtml(t)}</div>
+    <div class="meta mono"><span>${esc(t.short)}</span>${repoHtml(t)}<span title="Since the task started">${human(t.age)}</span><span class="idle" title="Since the last activity">idle ${human(t.idle)}</span>${ctxHtml(t.context)}${tokensHtml(t.tokens)}${costHtml(t)}</div>
     ${tagsHtml(t)}
     ${body}
     ${kidsHtml(t, "")}
@@ -723,9 +723,9 @@ function listHtml() {
   }).join("");
   const rows = tree(sorted(tasks.filter(t => !folded[t.state]))).map(({ t, branch, through, kids: drives, top }) => {
     const kids = t.agents.map((k, i, all) =>
-      `<tr class="child s-${k.state}"${litAttrs(t)} data-id="${t.id}"><td>${branchHtml(through, top)}</td><td><span class="st"><span class="dot"></span>${stateName(k.state)}</span></td><td></td><td></td><td>${k.persona ? `<span class="tag persona">${esc(k.persona)}</span>` : ""}</td><td>${human(k.age)}</td><td></td><td></td><td>${tokensHtml(k.tokens)}</td><td></td><td>${i === all.length - 1 ? "└─" : "├─"} ${esc(k.name)}</td><td class="lastcol">${esc(k.desc)}</td></tr>`).join("");
+      `<tr class="child s-${k.state}"${litAttrs(t)} data-id="${esc(t.id)}"><td>${branchHtml(through, top)}</td><td><span class="st"><span class="dot"></span>${stateName(k.state)}</span></td><td></td><td></td><td>${k.persona ? `<span class="tag persona">${esc(k.persona)}</span>` : ""}</td><td>${human(k.age)}</td><td></td><td></td><td>${tokensHtml(k.tokens)}</td><td></td><td>${i === all.length - 1 ? "└─" : "├─"} ${esc(k.name)}</td><td class="lastcol">${esc(k.desc)}</td></tr>`).join("");
     const last = t.state === "needs" && t.ask ? t.ask : t.last;
-    return `<tr class="s-${t.state}"${litAttrs(t)} data-id="${t.id}" tabindex="0"><td>${branchHtml(branch, top)}${t.short}${drivesHtml(drives, top)}</td><td><span class="st"><span class="dot"></span>${esc(t.state_name)}</span></td><td>${whereHtml(t)}</td><td>${repoHtml(t)}</td><td>${tagsHtml(t)}</td><td>${human(t.age)}</td><td>${human(t.idle)}</td><td>${ctxHtml(t.context)}</td><td>${tokensHtml(t.tokens)}</td><td>${costHtml(t)}</td><td class="task">${esc(t.title)}${closed(t) ? ` <span class="chip closed">closed</span>` : ""}</td><td class="lastcol">${esc(last)}</td></tr>${kids}`;
+    return `<tr class="s-${t.state}"${litAttrs(t)} data-id="${esc(t.id)}" tabindex="0"><td>${branchHtml(branch, top)}${esc(t.short)}${drivesHtml(drives, top)}</td><td><span class="st"><span class="dot"></span>${esc(t.state_name)}</span></td><td>${whereHtml(t)}</td><td>${repoHtml(t)}</td><td>${tagsHtml(t)}</td><td>${human(t.age)}</td><td>${human(t.idle)}</td><td>${ctxHtml(t.context)}</td><td>${tokensHtml(t.tokens)}</td><td>${costHtml(t)}</td><td class="task">${esc(t.title)}${closed(t) ? ` <span class="chip closed">closed</span>` : ""}</td><td class="lastcol">${esc(last)}</td></tr>${kids}`;
   }).join("");
   return `<table><thead><tr><th>Task</th><th>State</th><th>Where</th><th>Repo</th><th>Tags</th><th>Age</th><th>Idle</th><th>Context</th><th>Tokens</th><th>Cost</th><th>Title</th><th>Last</th></tr></thead><tbody>${rows}${folds}</tbody></table>`;
 }
@@ -916,7 +916,7 @@ function renderDrawer() {
   const termLabel = t.live ? "Go to terminal" : never ? "Start in tmux" : "Resume in tmux";
   body.innerHTML = `
     <dl class="kv">
-      <dt>Task</dt><dd class="mono">${t.id}</dd>
+      <dt>Task</dt><dd class="mono">${esc(t.id)}</dd>
       ${t.session_id && t.session_id !== t.id ? `<dt>Session</dt><dd class="mono">${t.session_id}</dd>` : ""}
       ${t.prompt && t.prompt.trim().split("\n")[0] !== t.title ? `<dt>Prompt</dt><dd class="first">${esc(t.prompt.trim().split("\n")[0].slice(0, 300))}</dd>` : ""}
       <dt>Repo</dt><dd>${t.repo ? repoHtml(t) : "none"}</dd>

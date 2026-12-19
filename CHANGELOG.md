@@ -17,6 +17,14 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ### Fixed
 
+- a request that crashed inside the daemon left the board stuck until a restart: every other request waited for good
+- `hc install` keeps its copy of your Claude Code settings, `settings.json.hc-backup`, readable by you only, an older copy too: the settings may hold API keys, and the copy was open to the other accounts of the computer. A `config.toml` or a `settings.json` it creates is yours only as well
+- `hc service install` on Linux leaves out of the systemd unit an environment value with a newline, which could add a line of its own to the unit, and keeps a `%` or a `$` as text
+- the daemon takes from a hook only a tmux pane id and an absolute socket path: a pane ending in `;` would have ended the tmux command the daemon ran with it, and started another
+- the hooks and the status line script send the token only to a daemon on this computer, as `hc` does: an `HC_URL` naming another host gets the event without it
+- `hc update` prints the release notes without the escapes a terminal acts on, stays on https when GitHub redirects the download, stops a download past 256 MiB, takes from `SHA256SUMS` only a real SHA-256, and writes the new binary to disk before it replaces the old one
+- a device that sent a request slowly, such as a phone on a weak connection, held up every other client of the board until it was done
+- the daemon warns in its log when `host` makes it serve plain HTTP beyond this computer and a tailnet: what a phone sends, its cookie too, would cross that network as it is
 
 ## [1.4.0] - 2026-11-30
 

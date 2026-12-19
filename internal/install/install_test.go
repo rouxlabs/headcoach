@@ -141,6 +141,9 @@ func TestInstallAddsEveryEventAndKeepsOtherHooks(t *testing.T) {
 	if read(t, filepath.Join(dir, "settings.json.hc-backup")) != before {
 		t.Error("the backup is not the file as it was")
 	}
+	if mode := modeOf(t, filepath.Join(dir, "settings.json.hc-backup")); mode != 0o600 {
+		t.Errorf("the backup is %o, want 600: the settings may hold API keys", mode)
+	}
 
 	// Uninstalling gives the file back, byte for byte.
 	if !edit(t, dir, true) || read(t, filepath.Join(dir, "settings.json")) != strings.Replace(before, strings.ReplaceAll(other, "\n", ""),
@@ -241,6 +244,9 @@ func TestConfigInitWritesOnce(t *testing.T) {
 	}
 	if !strings.Contains(read(t, path), "[profiles]") {
 		t.Error("the example config is not the one packaged")
+	}
+	if mode := modeOf(t, path); mode != 0o600 {
+		t.Errorf("the config is %o, want 600", mode)
 	}
 	write(t, path, "port = 9999\n")
 	if _, created, _ := InitConfig(); created || read(t, path) != "port = 9999\n" {
@@ -358,6 +364,22 @@ func TestServiceInstallRestartUninstall(t *testing.T) {
 	}
 }
 
+func TestSystemdUnitKeepsOddValuesAsText(t *testing.T) {
+	isolate(t)
+	t.Setenv("HC_PORT", "7337\nExecStartPre=/bin/sh -c id")
+	t.Setenv("HC_DB", "/tmp/100%h.db")
+	unit, err := systemdUnit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(unit, "ExecStartPre") || strings.Contains(unit, "HC_PORT") {
+		t.Errorf("a value with a newline made it into the unit:\n%s", unit)
+	}
+	if !strings.Contains(unit, `Environment="HC_DB=/tmp/100%%h.db"`) {
+		t.Errorf("a %% is not doubled:\n%s", unit)
+	}
+}
+
 func TestUnsupportedPlatform(t *testing.T) {
 	fakeManager(t, "windows")
 	if _, err := Manager(); err == nil || !strings.Contains(err.Error(), "hc serve") {
@@ -433,5 +455,65 @@ func TestScriptsSendTheTokenFromItsFile(t *testing.T) {
 	}
 	if sent := read(t, args); !strings.Contains(sent, "\n@"+state+"/token\n") || strings.Contains(sent, "Bearer") {
 		t.Errorf("curl was given %s", sent)
+	}
+
+	// The token goes to a daemon on this computer only, whatever HC_URL says.
+	for _, url := range []string{"http://localhost:7337", "http://[::1]:7337", "http://127.0.0.1"} {
+		cmd := exec.Command(filepath.Join(tmp, "default-data", "hc-hook.sh"))
+		cmd.Stdin = strings.NewReader("{}")
+		cmd.Env = []string{"PATH=" + filepath.Join(tmp, "bin") + ":/usr/bin:/bin", "HC_STATE_DIR=" + state, "HC_URL=" + url}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		if sent := read(t, args); !strings.Contains(sent, "\n@"+state+"/token\n") {
+			t.Errorf("no token for %s: %s", url, sent)
+		}
+	}
+	for _, url := range []string{"https://example.com", "http://127.0.0.1.example.com", "http://127.0.0.1:7337@example.com", "http://localhostx"} {
+		for _, name := range []string{"hc-hook.sh", "hc-status.sh"} {
+			os.Remove(args)
+			cmd := exec.Command(filepath.Join(tmp, "default-data", name))
+			cmd.Stdin = strings.NewReader("{}")
+			cmd.Env = []string{"PATH=" + filepath.Join(tmp, "bin") + ":/usr/bin:/bin", "HC_STATE_DIR=" + state, "HC_URL=" + url}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			var sent string
+			for range 50 { // the status script sends in the background
+				if raw, err := os.ReadFile(args); err == nil && strings.Contains(string(raw), "/api/") {
+					sent = string(raw)
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if !strings.Contains(sent, "\n@/dev/null\n") || strings.Contains(sent, state) {
+				t.Errorf("%s sent the token to %s: %s", name, url, sent)
+			}
+		}
+	}
+}
+
+func modeOf(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().Perm()
+}
+
+func TestABackupLeftOpenBecomesPrivate(t *testing.T) {
+	tmp := isolate(t)
+	dir := filepath.Join(tmp, "claude")
+	write(t, filepath.Join(dir, "settings.json"), "{}\n")
+	write(t, filepath.Join(dir, "settings.json.hc-backup"), "{}\n")
+	if err := os.Chmod(filepath.Join(dir, "settings.json.hc-backup"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !edit(t, dir, false) {
+		t.Fatal("nothing changed")
+	}
+	if mode := modeOf(t, filepath.Join(dir, "settings.json.hc-backup")); mode != 0o600 {
+		t.Errorf("an older backup stays %o", mode)
 	}
 }

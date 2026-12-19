@@ -40,3 +40,10 @@ func TestThePageKeepsToItself(t *testing.T) {
 		t.Errorf("inline handler %q", handler)
 	}
 }
+
+func TestThePageEscapesTaskIDsInItsHTML(t *testing.T) {
+	// An id is safe by its shape today: the page escapes it all the same, as every other field.
+	for _, m := range regexp.MustCompile("[^`/]\\$\\{t\\.(id|short)\\}").FindAllString(string(indexPage), -1) {
+		t.Errorf("the page puts a task id in its HTML unescaped: %s", m)
+	}
+}

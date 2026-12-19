@@ -3,10 +3,12 @@
 package server
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net/http"
@@ -189,15 +191,33 @@ func writeError(w http.ResponseWriter, status int, message string) {
 
 type handler func(r *http.Request) (any, error)
 
+// serially runs h under the board's lock, and lets it go when h panics: net/http recovers the panic,
+// and a lock left held would stop every other request until a restart.
+func (s *Server) serially(h handler, r *http.Request) (any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return h(r)
+}
+
 // Handler returns the HTTP handler of the daemon.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	// locked handlers run one at a time.
 	locked := func(pattern string, h handler) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			s.mu.Lock()
-			value, err := h(r)
-			s.mu.Unlock()
+			// The body is read before the lock: a client that sends it slowly holds up no one else.
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				var big *http.MaxBytesError
+				if errors.As(err, &big) {
+					respond(w, nil, fail(http.StatusRequestEntityTooLarge, "The request body is too large"))
+				} else {
+					respond(w, nil, fail(http.StatusBadRequest, "The request body was cut short"))
+				}
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			value, err := s.serially(h, r)
 			respond(w, value, err)
 		})
 	}
@@ -254,6 +274,9 @@ func (s *Server) Handler() http.Handler {
 	for name, file := range staticFiles {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", file.kind)
+			// An icon opened on its own runs nothing, and a browser takes each file for what it says it is.
+			w.Header().Set("Content-Security-Policy", "default-src 'none'")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
 			_, _ = w.Write(file.data)
 		})
 	}
@@ -1028,22 +1051,35 @@ func (s *Server) retitle(taskID, sid string) error {
 	return err
 }
 
+// paneID is the shape of a tmux pane id, as TMUX_PANE gives it.
+var paneID = regexp.MustCompile(`^%[0-9]+$`)
+
+// socketPath says whether a socket a hook names is an absolute path, with no control character and no ; at
+// its end.
+func socketPath(path string) bool {
+	return filepath.IsAbs(path) && !strings.HasSuffix(path, ";") && !strings.ContainsFunc(path, unicode.IsControl)
+}
+
 func (s *Server) hook(r *http.Request) (any, error) {
 	payload, err := body(r)
 	if err != nil {
 		return nil, err
 	}
 	origin := board.Origin{
-		Pane:      r.Header.Get("X-Tmux-Pane"),
 		ConfigDir: r.Header.Get("X-Config-Dir"),
 		TaskHint:  r.Header.Get("X-HC-Task"),
 	}
-	if socket := r.Header.Get("X-Tmux-Socket"); origin.Pane != "" && socket != "" {
+	// The pane and the socket go on tmux's command line later: tmux reads a ; that ends an argument as the end
+	// of its command, so a pane is only a pane id and a socket only a path.
+	if pane := r.Header.Get("X-Tmux-Pane"); paneID.MatchString(pane) {
+		origin.Pane = pane
+	}
+	if socket := r.Header.Get("X-Tmux-Socket"); origin.Pane != "" && socketPath(socket) {
 		origin.Socket = config.RealPath(socket)
 	}
 	// Herdr takes TMUX out of its panes: in a tmux pane, the Herdr variables are those tmux was started with.
-	if pane, socket := r.Header.Get("X-Herdr-Pane"), r.Header.Get("X-Herdr-Socket"); pane != "" && socket != "" &&
-		origin.Pane == "" {
+	if pane, socket := r.Header.Get("X-Herdr-Pane"), r.Header.Get("X-Herdr-Socket"); pane != "" && socketPath(socket) &&
+		!strings.ContainsFunc(pane, unicode.IsControl) && origin.Pane == "" {
 		origin.HerdrPane, origin.HerdrSocket = pane, config.RealPath(socket)
 	}
 	named := "" // the window name of the session's task before this event

@@ -54,7 +54,24 @@ func Newer(a, b string) bool {
 	return false
 }
 
-func client() *http.Client { return &http.Client{Timeout: 2 * time.Minute} }
+// maxDownload caps what one download reads: a release binary is a few tens of MiB.
+var maxDownload int64 = 256 << 20
+
+func client() *http.Client {
+	return &http.Client{
+		Timeout: 2 * time.Minute,
+		// A download that starts on https stays on it.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+				return fmt.Errorf("refused a redirect off https to %s", req.URL.Redacted())
+			}
+			return nil
+		},
+	}
+}
 
 func get(url, agent string) ([]byte, error) {
 	req, err := http.NewRequest("GET", url, nil)
@@ -70,7 +87,14 @@ func get(url, agent string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s answered %s", url, resp.Status)
 	}
-	return io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDownload+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > maxDownload {
+		return nil, fmt.Errorf("%s is larger than %d MiB", url, maxDownload>>20)
+	}
+	return body, nil
 }
 
 // Latest asks GitHub for the latest release. agent is the User-Agent, hc and its version.
@@ -106,12 +130,15 @@ func Download(tag, goos, goarch, agent string) ([]byte, error) {
 	if want == "" {
 		return nil, fmt.Errorf("%s has no binary for %s/%s", tag, goos, goarch)
 	}
+	if raw, err := hex.DecodeString(want); err != nil || len(raw) != sha256.Size {
+		return nil, fmt.Errorf("SHA256SUMS of %s holds no SHA-256 for %s", tag, name)
+	}
 	bin, err := get(DownloadURL+"/"+tag+"/"+name, agent)
 	if err != nil {
 		return nil, err
 	}
 	sum := sha256.Sum256(bin)
-	if got := hex.EncodeToString(sum[:]); got != want {
+	if got := hex.EncodeToString(sum[:]); !strings.EqualFold(got, want) {
 		return nil, fmt.Errorf("%s does not match SHA256SUMS: got %s, want %s", name, got, want)
 	}
 	return bin, nil
@@ -128,6 +155,10 @@ func Replace(path string, bin []byte) error {
 	}
 	defer os.Remove(tmp.Name()) // a no-op once renamed
 	if _, err := io.Copy(tmp, bytes.NewReader(bin)); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil { // on disk before the rename: a crash leaves the old binary, not half the new
 		tmp.Close()
 		return err
 	}
