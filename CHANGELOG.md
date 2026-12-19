@@ -4,9 +4,20 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-19
+
+Talk to your board: mark one task as the master with `hc master <task>`, then `hc talk` speaks to it and prints its answer, from a phone or a push-to-talk key too. The web board answers a session's questions with buttons, turns links into links and folds Parked and Done; tasks take the names Claude Code gives them, Done empties itself after 12 hours, and the terminal board opens the tasks a task names. This release also closes the gaps a security read of the code found: run `hc update` and nothing else is needed.
+
 ### Added
 
+- the web board turns URLs into links that open in a new tab, bare ones included
+- the web task panel answers an `AskUserQuestion` dialog with a card: a button per option, checkboxes for a multi-select question, an Other field and one Send, also `POST /api/tasks/<id>/answer`, which from a session works only on the tasks it drives
+- one task can be the master, the task you talk to by voice: `hc master <task>` sets it, `hc master off` takes it off, the board and `hc ls` mark it ◆, the web board tags it `master`, and a `/clear` keeps it on the session
+- `hc talk "<text>"` says something to the master and prints what it says back until its turn ends, and `hc talk --follow` prints all it says; `POST /api/talk` and the `GET /api/talk/events` stream let a phone or a push-to-talk key do the same, the answer read aloud, a `heard` event telling where the answer to your words starts; it refuses when something covers the master's prompt, and says when your words were not delivered
 - an open task on the terminal board underlines the ids of the tasks it names, such as the tasks a coordinator says it created: `tab` picks one, `enter` opens it on the board, Done tasks too, and with `mouse = true` in the config a click opens it
+- `hc ls --orphans` lists the sessions of the board's tmux that belong to no task, such as one whose task was deleted, and `hc rm --orphans` ends them
+- `x` on the board, then `k` in place of `y`, deletes a task and ends its sessions in the board's tmux, and those of the tasks under it
+- `done_hide_after` in the config hides a task that stays in Done longer, `12h` by default, as `h` does: `0` keeps them all in sight, and a pinned task stays
 
 ### Changed
 
@@ -14,6 +25,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 - the web board folds `Parked` and `Done` to their name and count, in its columns, its list and on a phone: a tap opens one, and that browser keeps it open
 - a task left in `Needs me` moves to `Parked` once its last session ends, its question kept as its last line: it used to stay there for good, marked closed; `s` or a reply resumes it as before. One you moved there yourself, or the run of a schedule, stays
 - the task a `/clear` opens shows on no board, nor in `hc ls`, until its first prompt names it, and goes if its session ends before: each `/clear` used to leave a `Cleared session` card in `Backlog` for good
+- a task takes the name Claude Code gives its session, the one `/rename` sets or else the one its model writes, unless you named it in hc: the board, `hc ls` and the web board show it, and the task's first prompt stays in its detail
 
 ### Fixed
 
@@ -25,6 +37,8 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 - `hc update` prints the release notes without the escapes a terminal acts on, stays on https when GitHub redirects the download, stops a download past 256 MiB, takes from `SHA256SUMS` only a real SHA-256, and writes the new binary to disk before it replaces the old one
 - a device that sent a request slowly, such as a phone on a weak connection, held up every other client of the board until it was done
 - the daemon warns in its log when `host` makes it serve plain HTTP beyond this computer and a tailnet: what a phone sends, its cookie too, would cross that network as it is
+- `hc reply` and `hc talk` reach a session again once Escape took its dialog down: they no longer say it shows a dialog when its prompt is back on screen
+- a session killed or crashed is closed within a minute, as its end would have closed it: it used to stay open on the board
 
 ## [1.4.0] - 2026-11-30
 
@@ -132,7 +146,8 @@ The first public release of headcoach. `hc` puts every Claude Code session on on
 - `hc update`, or `u` on the board, installs the latest release, checked against its `SHA256SUMS`
 - four themes: `terminal`, `bright`, `nord` and `k9s`
 
-[Unreleased]: https://github.com/rouxlabs/headcoach/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/rouxlabs/headcoach/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/rouxlabs/headcoach/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/rouxlabs/headcoach/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/rouxlabs/headcoach/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/rouxlabs/headcoach/compare/v1.1.1...v1.2.0
