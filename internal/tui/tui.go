@@ -169,6 +169,9 @@ type model struct {
 	showDone bool
 	order    string
 	needle   string // the filter text
+	// tab is the profile whose tasks the board shows, with the trees they are in; empty shows all.
+	tab     string
+	tabPath string // the file the tab is saved to, so that the next board opens on it; empty: not saved
 
 	rows   []format.Row // what the table shows, after filter and order
 	widths []int        // the widths of its columns, from every row so they keep still while it scrolls
@@ -449,9 +452,10 @@ func (m *model) rebuild() {
 	}
 	m.jump = ""
 	var shown []api.Task
-	for i := range m.tasks {
-		if m.matches(&m.tasks[i]) {
-			shown = append(shown, m.tasks[i])
+	tabbed := m.tabTasks()
+	for i := range tabbed {
+		if m.matches(&tabbed[i]) {
+			shown = append(shown, tabbed[i])
 		}
 	}
 	m.rows = format.TreeRows(shown, m.order)
@@ -494,6 +498,9 @@ func (m *model) rebuild() {
 // chrome is how many lines of the screen are around the table and the list of folders.
 func (m model) chrome() int {
 	used := 10 // the header block, the table border and heading, and the tokens line
+	if m.tabbed() {
+		used++
+	}
 	if m.asking != "" {
 		used += 4
 	}
@@ -501,6 +508,67 @@ func (m model) chrome() int {
 		used++
 	}
 	return used
+}
+
+// tabs are the tabs of the board: All, then each configured profile in the order of the config.
+func (m model) tabs() []string { return append([]string{""}, m.profiles...) }
+
+// tabbed is whether the board shows its tabs: on the table, with two profiles or more.
+func (m model) tabbed() bool { return m.view == viewBoard && len(m.profiles) > 1 }
+
+// moveTab moves to the previous tab, by -1, or the next one, by 1, round the ends.
+func (m *model) moveTab(by int) {
+	tabs := m.tabs()
+	if len(tabs) < 3 {
+		return
+	}
+	at := max(0, slices.Index(tabs, m.tab))
+	m.tab = tabs[(at+by+len(tabs))%len(tabs)]
+	m.rebuild()
+	if m.tabPath != "" {
+		if err := writeTab(m.tabPath, m.tab); err != nil {
+			m.say("Could not save the tab: "+err.Error(), true)
+		}
+	}
+}
+
+// readTab opens the board on the tab saved last, while the config still has its profile.
+func (m *model) readTab() {
+	data, err := os.ReadFile(m.tabPath)
+	if m.tabPath == "" || err != nil {
+		return
+	}
+	if tab := strings.TrimSpace(string(data)); slices.Contains(m.profiles, tab) {
+		m.tab = tab
+	}
+}
+
+// writeTab saves the tab, the name of its profile; an empty file is All.
+func writeTab(path, tab string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(tab+"\n"), 0o644)
+}
+
+// tabTasks are the tasks of the current tab, with the trees they are in.
+func (m model) tabTasks() []api.Task { return format.ByProfile(m.tasks, m.tab) }
+
+// tabCells draws the tab line: All and each profile, the current one highlighted.
+func (m model) tabCells() []cell {
+	cells := []cell{c(" ", plain)}
+	for _, tab := range m.tabs() {
+		name := tab
+		if name == "" {
+			name = "All"
+		}
+		style := dim
+		if tab == m.tab {
+			style = accent.Reverse(true)
+		}
+		cells = append(cells, c(" "+name+" ", style), c(" ", plain))
+	}
+	return append(cells, c(" [ ] switch", dim))
 }
 
 // tableHeight is how many rows fit on screen.
@@ -1497,6 +1565,8 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.needle = ""
 		m.rebuild()
+	case "[", "]":
+		m.moveTab(map[string]int{"[": -1, "]": 1}[key])
 	case "d":
 		m.showDone = !m.showDone
 		m.rebuild()
@@ -1746,6 +1816,9 @@ func (m model) View() string {
 func (m model) frame(title []cell, table []string, bottom []cell) string {
 	cut := plain.MaxWidth(m.width)
 	lines := m.header()
+	if m.tabbed() {
+		lines = append(lines, cut.Render(render(m.tabCells())))
+	}
 	for len(table) < m.tableHeight()+1 { // the lines below stay at the bottom of the screen
 		table = append(table, "")
 	}
@@ -1834,9 +1907,9 @@ func (m model) centered(content string) string {
 // Run opens the terminal board, drawn in the named theme, and returns when it is closed.
 // workdir is where a bare folder name typed into "New task" lands, and profiles are the
 // configured profiles that "New task" offers.
-// The columns of the board are read from, and saved to, columnsPath. With mouse the board takes the
-// mouse: a click on a task id in the detail of a task opens that task.
-func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath, welcomePath string, mouse bool) error {
+// The columns of the board are read from, and saved to, columnsPath, and its tab to tabPath. With
+// mouse the board takes the mouse: a click on a task id in the detail of a task opens that task.
+func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath, tabPath, welcomePath string, mouse bool) error {
 	if err := setTheme(theme); err != nil {
 		return err
 	}
@@ -1854,6 +1927,8 @@ func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath
 	m := newModel(c)
 	m.workdir, m.profiles, m.mouseOn = workdir, profiles, mouse
 	m.layout, m.layoutPath = readLayout(columnsPath), columnsPath
+	m.tabPath = tabPath
+	m.readTab()
 	// A reload after an update hands over the view of the board it replaces. It is for this board
 	// only, not for the sessions it opens.
 	saved := os.Getenv(stateEnv)

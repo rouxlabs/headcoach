@@ -18,6 +18,7 @@ type boardState struct {
 	ShowDone  bool   `json:"show_done,omitempty"`
 	Order     string `json:"order,omitempty"`
 	Filter    string `json:"filter,omitempty"`
+	Tab       string `json:"tab,omitempty"` // the profile of the tab shown, empty for All
 	View      string `json:"view,omitempty"`
 	Cursor    string `json:"cursor,omitempty"` // the key of the row under the cursor
 	Row       int    `json:"row,omitempty"`    // its position, for when that row is gone
@@ -36,7 +37,7 @@ var reloadViews = map[string]view{
 
 // saveState writes the view of the board for the binary it reloads into.
 func (m model) saveState() string {
-	s := boardState{ShowDone: m.showDone, Order: m.order, Filter: m.needle, Top: m.top,
+	s := boardState{ShowDone: m.showDone, Order: m.order, Filter: m.needle, Tab: m.tab, Top: m.top,
 		Row: m.cursor, Schedule: m.schedCursor, Review: m.reviewCursor, Column: m.colCursor}
 	for name, v := range reloadViews {
 		if v == m.view {
@@ -63,6 +64,9 @@ func (m *model) restoreState(saved string) {
 	m.showDone, m.needle = s.ShowDone, s.Filter
 	if slices.Contains(format.Sorts, s.Order) {
 		m.order = s.Order
+	}
+	if slices.Contains(m.profiles, s.Tab) {
+		m.tab = s.Tab
 	}
 	if v, ok := reloadViews[s.View]; ok && (v != viewDetail || s.Detail != "") {
 		m.view = v

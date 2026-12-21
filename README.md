@@ -41,6 +41,7 @@ The same board in the browser:
 - a task can carry a timer, and closes itself when it runs out
 - a task or a schedule can pick the model and the effort level its sessions start with
 - the review queue shows what waits on you in Review, and how big each change is
+- with two profiles or more, a tab per profile shows only its tasks, on the terminal and the web board, see [Profile tabs](#profile-tabs)
 
 ## Requirements
 
@@ -97,6 +98,7 @@ Then:
 | `m` | move to another state |
 | `o` | order by state, idle time, cost, tokens or context |
 | `P` | pin to the top, in any order, with its sub-agents and the tasks it drives, its title marked ▲; a second pin goes under the first, and a task under a parent goes first among its parent's tasks; `P` again unpins; a pin stays until you take it off, in Done too |
+| `[` `]` | previous or next tab: `All`, then one per profile, see [Profile tabs](#profile-tabs) |
 | `/` | fuzzy filter by title, repo or task id: `hcfz` finds "headcoach fuzzy", the cursor goes to the best fit, the arrows move it as you type |
 | `:` | command line: `update` installs the latest release, `restart` restarts the daemon, `columns` opens the columns, `help`, `q` |
 | `u` | update: install the latest release, after its notes and a yes |
@@ -112,6 +114,7 @@ Then:
 
 - `hc ls` lists the sessions and the limits
 - `hc ls --sort cost` puts the most expensive session first, `--sort idle` the most recently active one
+- `hc ls -p work` lists only the tasks of the `work` profile, see [Profile tabs](#profile-tabs); `--json` too
 - `hc ls --orphans` lists the sessions of the board's tmux that belong to no task, such as one whose task was deleted, `hc rm --orphans` ends them, from you only, not from a session; `hc ls` says when there are some
 - `hc new -s "<prompt>"` starts a session in the current directory
 - `hc attach <id>` enters a session
@@ -148,6 +151,16 @@ Then:
 - a board left open reloads itself once the daemon runs a newer `hc`, and keeps its view: Done shown or not, the order, the filter, the open view, the cursor and the scroll
 - `hc help` lists every command
 - every `<id>` accepts a unique prefix
+
+## Profile tabs
+
+- with two profiles or more in `[profiles]`, the boards show a tab per profile: `All`, then each profile in the order of the config
+- a tab shows the tasks of its profile, with every task above and below them, so a coordinator and the tasks it drives show together whatever their profiles
+- on the terminal board, the tab line sits above the table, the current tab highlighted: `[` and `]` move to the previous and the next one
+- the board keeps its tab in `tab` next to the board's database, and the next board opens on it
+- on the web board, the tabs sit under the top bar and filter both Board and List; that browser keeps the tab picked
+- the counts at the top follow the tab: what waits for you, and how many tasks it shows
+- `hc ls -p <profile>`, or `--profile`, lists the tasks of one tab, and `GET /api/tasks?profile=<profile>` returns them
 
 ## Where sessions run
 

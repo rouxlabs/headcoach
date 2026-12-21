@@ -27,6 +27,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/ask"
 	"github.com/rouxlabs/headcoach/internal/board"
 	"github.com/rouxlabs/headcoach/internal/config"
+	"github.com/rouxlabs/headcoach/internal/format"
 	"github.com/rouxlabs/headcoach/internal/herdr"
 	"github.com/rouxlabs/headcoach/internal/limits"
 	"github.com/rouxlabs/headcoach/internal/review"
@@ -1231,6 +1232,8 @@ func (s *Server) listTasks(r *http.Request) (any, error) {
 		}
 		out.Tasks = append(out.Tasks, *view)
 	}
+	// A profile keeps its tasks with the trees they are in, the tab of a board.
+	out.Tasks = format.ByProfile(out.Tasks, r.URL.Query().Get("profile"))
 	out.Limits, err = limits.Report(s.st, store.Now())
 	return out, err
 }

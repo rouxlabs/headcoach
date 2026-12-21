@@ -2251,3 +2251,84 @@ func TestTeamView(t *testing.T) {
 		t.Errorf("escape went to view %d", m.view)
 	}
 }
+
+// [ and ] move between All and one tab per profile; a tab keeps the trees of its tasks whole.
+func TestProfileTabs(t *testing.T) {
+	boss, kid, grand := task("boss0001", "running", 1), task("kid00001", "running", 2), task("grand001", "running", 3)
+	mine, lone := task("mine0001", "running", 4), task("lone0001", "running", 5)
+	boss.Profile, kid.Profile, grand.Profile, mine.Profile, lone.Profile = "personal", "work", "personal", "personal", "work"
+	kid.Parent, grand.Parent = "boss0001", "kid00001"
+	m := newModel(client.New("http://127.0.0.1:1"))
+	m.profiles = []string{"work", "personal"}
+	m = send(t, m, tea.WindowSizeMsg{Width: 200, Height: 20}, boardMsg{board: api.Tasks{Tasks: []api.Task{boss, kid, grand, mine, lone}}})
+	shown := func() []string {
+		var ids []string
+		for _, row := range m.rows {
+			ids = append(ids, row.Task.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	all := []string{"boss0001", "grand001", "kid00001", "lone0001", "mine0001"}
+	if got := shown(); !slices.Equal(got, all) || !strings.Contains(m.View(), " All   work   personal ") {
+		t.Fatalf("All shows %v:\n%s", got, m.View())
+	}
+	for _, step := range []struct {
+		key, tab string
+		want     []string
+	}{
+		{"]", "work", []string{"boss0001", "grand001", "kid00001", "lone0001"}},
+		{"]", "personal", []string{"boss0001", "grand001", "kid00001", "mine0001"}},
+		{"]", "", all},
+		{"[", "personal", []string{"boss0001", "grand001", "kid00001", "mine0001"}},
+	} {
+		m, _ = press(t, m, step.key)
+		if got := shown(); m.tab != step.tab || !slices.Equal(got, step.want) {
+			t.Errorf("%s: tab %q shows %v, want %q with %v", step.key, m.tab, got, step.tab, step.want)
+		}
+	}
+	// The tree stays: the task of another profile still hangs under its parent.
+	if row := m.rows[1]; row.Task.ID != "kid00001" || row.Depth != 1 {
+		t.Errorf("row 1 is %s at depth %d", row.Task.ID, row.Depth)
+	}
+	// A reload keeps the tab, while the config still has its profile.
+	again := newModel(client.New("http://127.0.0.1:1"))
+	again.profiles = m.profiles
+	if again.restoreState(m.saveState()); again.tab != "personal" {
+		t.Errorf("a reload shows tab %q", again.tab)
+	}
+	if got := reloaded(t, m.saveState()); got.tab != "" {
+		t.Errorf("a board without that profile kept tab %q", got.tab)
+	}
+
+	// The header counts the tasks of the tab.
+	if head := strings.Join(m.header(), "\n"); !strings.Contains(head, "Tasks: 4 of 4") {
+		t.Errorf("personal header:\n%s", head)
+	}
+
+	// The tab is saved, and the next board opens on it while the config has its profile.
+	path := filepath.Join(t.TempDir(), "state", "tab")
+	m.tabPath = path
+	m, _ = press(t, m, "[")
+	if data, err := os.ReadFile(path); err != nil || string(data) != "work\n" {
+		t.Errorf("saved %q, %v", data, err)
+	}
+	next := newModel(client.New("http://127.0.0.1:1"))
+	next.profiles, next.tabPath = m.profiles, path
+	if next.readTab(); next.tab != "work" {
+		t.Errorf("the next board opens on %q", next.tab)
+	}
+	next.profiles = []string{"personal", "other"}
+	next.tab = ""
+	if next.readTab(); next.tab != "" {
+		t.Errorf("a tab whose profile is gone opened: %q", next.tab)
+	}
+
+	// One profile: no tab line, and the keys do nothing.
+	m = loaded(t, nil, boss, lone)
+	m.profiles = []string{"work"}
+	m, _ = press(t, m, "]")
+	if m.tab != "" || strings.Contains(m.View(), "[ ] switch") {
+		t.Errorf("one profile: tab %q", m.tab)
+	}
+}
