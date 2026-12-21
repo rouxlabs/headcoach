@@ -140,6 +140,8 @@ func init() {
 			{name: "model", value: true, help: "model to start Claude Code on, e.g. sonnet (default: the profile's)"},
 			{name: "effort", value: true, help: "effort level: " + efforts + " (default: the profile's)"},
 			{name: "parent", value: true, help: "the task that drives this one; self is the task of the session hc runs in"},
+			{name: "kind", value: true, help: "what drives it: " + kinds},
+			{name: "ref", value: true, help: "the URL of what drives it, such as its merge or pull request"},
 		}},
 		{name: "link", args: task + " <parent>", help: "put a task under the one that drives it; self is the task of the session hc runs in; from a session, only its own task or one it drives", min: 2, max: 2, run: cmdLink},
 		{name: "unlink", args: task, help: "take a task from under its parent", min: 1, max: 1, run: cmdUnlink},
@@ -162,6 +164,7 @@ func init() {
 			{name: "timeout", value: true, help: "how long to wait for the end of its turn (default 10m)"},
 			{name: "json", help: "print each event as one JSON object per line: event, id and data"},
 		}},
+		{name: "kind", args: task + " <kind|none> [ref]", help: "say what drives a task: " + kinds + "; none clears it; ref is the URL of what drives it", min: 2, max: 3, run: cmdKind, flags: []flag{jsonFlag}},
 		{name: "timer", args: task + " <duration|off>", help: "close a task once this long has passed from now, e.g. 10m; off removes its timer", min: 2, max: 2, run: cmdTimer},
 		{name: "move", args: task + " <state>", help: "move a task to another state: " + stateNames(), min: 2, max: -1, run: cmdMove},
 		{name: "pin", args: task, help: "pin a task to the top of the board, under the tasks pinned before it", min: 1, max: 1, run: cmdPin},
@@ -631,7 +634,7 @@ func cmdNew(e *env, p parsed) error {
 	data := map[string]any{
 		"prompt": strings.Join(p.args, " "), "title": p.get("title", ""), "cwd": dir, "start": p.has("start"),
 	}
-	for _, name := range []string{"profile", "parent"} {
+	for _, name := range []string{"profile", "parent", "kind", "ref"} {
 		if value := p.get(name, ""); value != "" {
 			data[name] = value
 		}
@@ -682,6 +685,25 @@ func parseTimer(text string) (int, error) {
 		return 0, usageError{fmt.Sprintf("a timer reads like 10m, 1h30m or off, up to a week, not %q", text)}
 	}
 	return int(d.Round(time.Second) / time.Second), nil
+}
+
+// kinds are what can drive a task, for the help.
+const kinds = "mr (a merge or pull request), todo (an outside todo), guide (guidance or an open question), lead (a coordinator)"
+
+func cmdKind(e *env, p parsed) error {
+	data := map[string]any{"kind": p.args[1]}
+	if len(p.args) == 3 {
+		data["ref"] = p.args[2]
+	}
+	t, err := e.client.Do("PATCH", "/api/tasks/"+p.args[0], data)
+	if err != nil {
+		return err
+	}
+	if p.has("json") {
+		return e.json(t)
+	}
+	e.printf("%s  %s  %s\n", t.Short, orDash(t.ShownKind), orDash(t.Ref))
+	return nil
 }
 
 func cmdTimer(e *env, p parsed) error {

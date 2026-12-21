@@ -1164,3 +1164,43 @@ func TestTheMasterMark(t *testing.T) {
 	eq(t, f.ok(f.do("DELETE", "/api/master", nil)).data, obj{"task": nil})
 	f.wantError(f.get("/api/master"), 404)
 }
+
+// A task says what drives it, on create or by PATCH; the board shows it set or derived, and untracked
+// for a task of a tracked profile that says nothing.
+func TestKindAndRef(t *testing.T) {
+	f := newFixture(t)
+	pr := "https://github.com/acme/repo/pull/7"
+	made := f.newTask(obj{"title": "fix", "kind": "TODO", "ref": "https://example.com/todo/1"})
+	eq(t, []any{made.str("kind"), made.str("ref"), made.str("shown_kind")}, []any{"todo", "https://example.com/todo/1", "todo"})
+	id := made.str("id")
+
+	// A ref to a pull request, kind cleared: mr, derived, not stored.
+	out := f.ok(f.patch("/api/tasks/"+id, obj{"kind": "none", "ref": pr}))
+	eq(t, []any{out.str("kind"), out.str("shown_kind")}, []any{"", "mr"})
+	eq(t, f.task(id).Kind, "")
+
+	// A task that drives others leads.
+	boss := f.newTask(obj{"title": "boss"}).str("id")
+	eq(t, f.get("/api/tasks/"+boss).str("shown_kind"), "")
+	f.ok(f.patch("/api/tasks/"+id, obj{"parent": boss}))
+	eq(t, f.get("/api/tasks/"+boss).str("shown_kind"), "lead")
+
+	// Refused values change nothing, and add nothing.
+	before := f.count("tasks")
+	f.wantError(f.newTask2(obj{"title": "x", "kind": "chore"}), 400)
+	f.wantError(f.newTask2(obj{"title": "x", "ref": "not a link"}), 400)
+	eq(t, f.count("tasks"), before)
+	f.wantError(f.patch("/api/tasks/"+id, obj{"kind": "chore", "title": "renamed"}), 400)
+	f.wantError(f.patch("/api/tasks/"+id, obj{"ref": "ftp://example.com/x"}), 400)
+	eq(t, []any{f.task(id).Title, f.task(id).Ref}, []any{"fix", pr})
+
+	// A tracked profile: a task that says nothing shows untracked, others are left alone.
+	lone := f.newTask(obj{"title": "lone", "profile": "team"}).str("id")
+	other := f.newTask(obj{"title": "other", "profile": "personal"}).str("id")
+	f.cfg.Tracked = []string{"team"}
+	shown := map[string]string{}
+	for _, task := range f.get("/api/tasks").data["tasks"].([]any) {
+		shown[task.(obj)["id"].(string)] = task.(obj)["shown_kind"].(string)
+	}
+	eq(t, []string{shown[lone], shown[other], shown[id], shown[boss]}, []string{"untracked", "", "mr", "lead"})
+}

@@ -441,3 +441,70 @@ func eq(t *testing.T, got, want any) {
 		t.Errorf("got %#v, want %#v", got, want)
 	}
 }
+
+// A task keeps what drives it as it was set; a board from before the columns gets them, empty.
+func TestKindAndRef(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hc.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateTask(Task{ID: "old00001", Title: "old"}, "you"); err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range []string{"kind", "ref"} {
+		if _, err := st.Exec("ALTER TABLE tasks DROP COLUMN " + column); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	if st, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if old, err := st.Task("old00001"); err != nil || old.Kind != "" || old.Ref != "" {
+		t.Fatalf("old task = %+v, %v", old, err)
+	}
+	if _, err := st.CreateTask(Task{ID: "new00001", Title: "new", Kind: "todo", Ref: "https://example.com/todo/1"}, "you"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateTask("old00001", Fields{"kind": "guide", "ref": "https://example.com/q"}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string][2]string{"new00001": {"todo", "https://example.com/todo/1"}, "old00001": {"guide", "https://example.com/q"}} {
+		if task, _ := st.Task(id); task.Kind != want[0] || task.Ref != want[1] {
+			t.Errorf("%s = %q %q, want %v", id, task.Kind, task.Ref, want)
+		}
+	}
+	if err := st.UpdateTask("new00001", Fields{"parent": "old00001"}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"old00001": true, "new00001": false} {
+		if got, err := st.HasChildren(id); err != nil || got != want {
+			t.Errorf("HasChildren(%s) = %v, %v", id, got, err)
+		}
+	}
+}
+
+// The kind shown is the one set, else derived: lead, mr, then untracked in a tracked profile.
+func TestShownKind(t *testing.T) {
+	for _, c := range []struct {
+		task            Task
+		drives, tracked bool
+		want            string
+	}{
+		{Task{}, false, false, ""},
+		{Task{}, false, true, Untracked},
+		{Task{Kind: "guide"}, true, true, "guide"},
+		{Task{}, true, true, "lead"},
+		{Task{Ref: "https://gitlab.example.com/group/repo/-/merge_requests/12"}, false, true, "mr"},
+		{Task{Ref: "https://github.com/acme/repo/pull/7"}, false, false, "mr"},
+		{Task{Ref: "https://example.com/todo/3"}, false, true, Untracked},
+		{Task{Ref: "https://example.com/todo/3", Kind: "todo"}, false, true, "todo"},
+		{Task{Ref: "https://github.com/acme/repo/pull/7"}, true, false, "lead"},
+	} {
+		if got := ShownKind(&c.task, c.drives, c.tracked); got != c.want {
+			t.Errorf("ShownKind(%+v, %v, %v) = %q, want %q", c.task, c.drives, c.tracked, got, c.want)
+		}
+	}
+}

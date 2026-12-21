@@ -262,6 +262,9 @@ html:has(.drawer), body:has(.drawer) { overflow: hidden; }
 .tag.persona { color: var(--done); border-color: var(--done); }
 .tag.profile { color: var(--profile); border-color: var(--profile); background: color-mix(in srgb, var(--profile) 14%, transparent); border-radius: 9px; font-weight: 600; }
 .tag.team { font-family: var(--mono); color: var(--team); border-color: var(--team); }
+.tag.kind { font-weight: 600; color: var(--fg); }
+.tag.kind.untracked { color: var(--hot); border-color: var(--hot); opacity: .7; font-weight: 500; }
+a.tag.kind { font-family: inherit; }
 .tree { white-space: pre; font-weight: 700; }
 a.tag { font-family: var(--mono); color: var(--accent); border-color: var(--accent); }
 a.tag:hover { background: var(--accent); color: var(--on-accent); }
@@ -429,7 +432,7 @@ a.tag:hover { background: var(--accent); color: var(--on-accent); }
   <span id="usage" title="Tokens of every task on the board"></span>
   <span id="limits"></span>
   <label class="sort">Sort <select id="sortby">
-    <option value="state">by state</option><option value="idle">by idle time</option><option value="cost">by cost</option><option value="tokens">by tokens used</option><option value="ctx">by context size</option>
+    <option value="state">by state</option><option value="idle">by idle time</option><option value="cost">by cost</option><option value="tokens">by tokens used</option><option value="ctx">by context size</option><option value="kind">by kind</option>
   </select></label>
   <label class="sort">Theme <select id="palette"></select></label>
   <div class="seg" role="group" aria-label="View">
@@ -496,7 +499,7 @@ const PALETTES = ["terminal", "bright", "nord", "k9s"];
 // palette is the theme picked in the menu, kept by this browser; empty follows the config's theme.
 let palette = "", configTheme = "terminal";
 try { palette = localStorage.getItem("palette") || ""; configTheme = localStorage.getItem("config-palette") || "terminal"; } catch (err) {}
-try { sortBy = ["idle", "cost", "tokens", "ctx"].includes(localStorage.getItem("sort")) ? localStorage.getItem("sort") : "state"; } catch (err) {}
+try { sortBy = ["idle", "cost", "tokens", "ctx", "kind"].includes(localStorage.getItem("sort")) ? localStorage.getItem("sort") : "state"; } catch (err) {}
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -549,10 +552,23 @@ const costHtml = t => t.cost ? `<span class="tok" title="What Claude Code prices
 const total = t => { const k = t.tokens || {}; return (k.in || 0) + (k.out || 0) + (k.cache_read || 0) + (k.cache_write || 0); };
 // Pinned tasks go first whatever the order, the one pinned first on top; the others keep their order.
 const pinFirst = list => list.slice().sort((a, b) => b.pinned - a.pinned || a.pinned_at - b.pinned_at);
+// KINDS are what can drive a task, in the order a sort by kind puts them; untracked and none go last.
+const KINDS = ["mr", "todo", "lead", "guide", "untracked", ""];
+const KIND_NAMES = { mr: "merge request", todo: "todo", lead: "leads other tasks", guide: "guidance or an open question", untracked: "nothing says what drives it" };
+const kindRank = t => KINDS.indexOf(t.shown_kind || "");
+// kindHtml is the badge of what drives a task, a link to it when the task has a ref.
+function kindHtml(t) {
+  const k = t.shown_kind || "";
+  if (!k) return t.ref ? `<a class="tag kind" href="${esc(t.ref)}" target="_blank" rel="noopener" title="${esc(t.ref)}">ref</a>` : "";
+  const title = esc(KIND_NAMES[k] || k) + (t.ref ? ": " + esc(t.ref) : "");
+  return t.ref ? `<a class="tag kind k-${esc(k)}" href="${esc(t.ref)}" target="_blank" rel="noopener" title="${title}">${esc(k)}</a>`
+    : `<span class="tag kind k-${esc(k)}${k === "untracked" ? " untracked" : ""}" title="${title}">${esc(k)}</span>`;
+}
 function sorted(list) {
   if (sortBy === "idle") return pinFirst(list.slice().sort((a, b) => a.idle - b.idle));
   if (sortBy === "cost") return pinFirst(list.slice().sort((a, b) => (b.cost || 0) - (a.cost || 0)));
   if (sortBy === "tokens") return pinFirst(list.slice().sort((a, b) => total(b) - total(a)));
+  if (sortBy === "kind") return pinFirst(list.slice().sort((a, b) => kindRank(a) - kindRank(b) || ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.idle - b.idle));
   if (sortBy === "ctx") return pinFirst(list.slice().sort((a, b) => ((b.context || {}).tokens || 0) - ((a.context || {}).tokens || 0)));
   return pinFirst(list.slice().sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.idle - b.idle));
 }
@@ -633,7 +649,7 @@ function kidsHtml(t, extra) {
 }
 // The daemon puts the profile first in the tags: it shows as a pill of its own instead, or not at
 // all where the profile has a row of its own.
-function tagsHtml(t, noProfile) {
+function tagsHtml(t, noProfile, noKind) {
   const profile = t.profile && !noProfile ? `<span class="tag profile" title="Profile">${esc(t.profile)}</span>` : "";
   const tags = t.tags.filter((x, i) => !(i === 0 && x === t.profile));
   const refs = t.links.map(l => l.url
@@ -645,7 +661,7 @@ function tagsHtml(t, noProfile) {
   const color = `--team: ${teamColor(topOf(t))}`, kids = tasks.filter(x => x.parent === t.id).length;
   const parent = t.parent ? `<span class="tag team" style="${color}" title="Driven by ${esc(boss ? boss.title : t.parent)}">\u21b3 ${esc(t.parent.slice(0, 8))}</span>` : "";
   const drives = kids ? `<span class="tag team" style="${color}" title="Drives ${kids} task${kids === 1 ? "" : "s"}">\u25be ${kids}</span>` : "";
-  return `<div class="tags">${profile}${drives}${parent}${timer}${tags.map(x => `<span class="tag t-${esc(x)}">${esc(x)}</span>`).join("")}${persona}${refs}</div>`;
+  return `<div class="tags">${noKind ? "" : kindHtml(t)}${profile}${drives}${parent}${timer}${tags.map(x => `<span class="tag t-${esc(x)}">${esc(x)}</span>`).join("")}${persona}${refs}</div>`;
 }
 // whereHtml says where a live session runs: the board's own tmux, yours, or a Herdr pane.
 const WHERE = { hc: ["hc", "Live in the board's tmux"], own: ["tmux", "Live in your tmux"], herdr: ["herdr", "Live in a Herdr pane"] };
@@ -752,15 +768,15 @@ function listHtml() {
   // The rows of a folded state give way to one row with its count, at the bottom, which opens it.
   const folds = STATES.filter(s => foldable(s.id)).map(s => {
     const n = tasks.filter(t => t.state === s.id).length;
-    return n ? `<tr class="fold s-${s.id}"><td colspan="12">${foldHead(s.id, n)}</td></tr>` : "";
+    return n ? `<tr class="fold s-${s.id}"><td colspan="13">${foldHead(s.id, n)}</td></tr>` : "";
   }).join("");
   const rows = tree(sorted(tasks.filter(t => !folded[t.state]))).map(({ t, branch, through, kids: drives, top }) => {
     const kids = t.agents.map((k, i, all) =>
-      `<tr class="child s-${k.state}"${litAttrs(t)} data-id="${esc(t.id)}"><td>${branchHtml(through, top)}</td><td><span class="st"><span class="dot"></span>${stateName(k.state)}</span></td><td></td><td></td><td>${k.persona ? `<span class="tag persona">${esc(k.persona)}</span>` : ""}</td><td>${human(k.age)}</td><td></td><td></td><td>${tokensHtml(k.tokens)}</td><td></td><td>${i === all.length - 1 ? "└─" : "├─"} ${esc(k.name)}</td><td class="lastcol">${esc(k.desc)}</td></tr>`).join("");
+      `<tr class="child s-${k.state}"${litAttrs(t)} data-id="${esc(t.id)}"><td>${branchHtml(through, top)}</td><td><span class="st"><span class="dot"></span>${stateName(k.state)}</span></td><td></td><td></td><td></td><td>${k.persona ? `<span class="tag persona">${esc(k.persona)}</span>` : ""}</td><td>${human(k.age)}</td><td></td><td></td><td>${tokensHtml(k.tokens)}</td><td></td><td>${i === all.length - 1 ? "└─" : "├─"} ${esc(k.name)}</td><td class="lastcol">${esc(k.desc)}</td></tr>`).join("");
     const last = t.state === "needs" && t.ask ? t.ask : t.last;
-    return `<tr class="s-${t.state}"${litAttrs(t)} data-id="${esc(t.id)}" tabindex="0"><td>${branchHtml(branch, top)}${esc(t.short)}${drivesHtml(drives, top)}</td><td><span class="st"><span class="dot"></span>${esc(t.state_name)}</span></td><td>${whereHtml(t)}</td><td>${repoHtml(t)}</td><td>${tagsHtml(t)}</td><td>${human(t.age)}</td><td>${human(t.idle)}</td><td>${ctxHtml(t.context)}</td><td>${tokensHtml(t.tokens)}</td><td>${costHtml(t)}</td><td class="task">${esc(t.title)}${closed(t) ? ` <span class="chip closed">closed</span>` : ""}</td><td class="lastcol">${esc(last)}</td></tr>${kids}`;
+    return `<tr class="s-${t.state}"${litAttrs(t)} data-id="${esc(t.id)}" tabindex="0"><td>${branchHtml(branch, top)}${esc(t.short)}${drivesHtml(drives, top)}</td><td><span class="st"><span class="dot"></span>${esc(t.state_name)}</span></td><td>${kindHtml(t)}</td><td>${whereHtml(t)}</td><td>${repoHtml(t)}</td><td>${tagsHtml(t, false, true)}</td><td>${human(t.age)}</td><td>${human(t.idle)}</td><td>${ctxHtml(t.context)}</td><td>${tokensHtml(t.tokens)}</td><td>${costHtml(t)}</td><td class="task">${esc(t.title)}${closed(t) ? ` <span class="chip closed">closed</span>` : ""}</td><td class="lastcol">${esc(last)}</td></tr>${kids}`;
   }).join("");
-  return `<table><thead><tr><th>Task</th><th>State</th><th>Where</th><th>Repo</th><th>Tags</th><th>Age</th><th>Idle</th><th>Context</th><th>Tokens</th><th>Cost</th><th>Title</th><th>Last</th></tr></thead><tbody>${rows}${folds}</tbody></table>`;
+  return `<table><thead><tr><th>Task</th><th>State</th><th>Kind</th><th>Where</th><th>Repo</th><th>Tags</th><th>Age</th><th>Idle</th><th>Context</th><th>Tokens</th><th>Cost</th><th>Title</th><th>Last</th></tr></thead><tbody>${rows}${folds}</tbody></table>`;
 }
 
 function renderBoard() {

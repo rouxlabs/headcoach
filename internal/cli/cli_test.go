@@ -457,6 +457,31 @@ func TestReplyFromAnotherTask(t *testing.T) {
 	}
 }
 
+// hc new --kind and --ref, and hc kind, say what drives a task; hc ls --json carries it.
+func TestKind(t *testing.T) {
+	f := newFixture(t)
+	id := strings.Fields(f.ok("new", "--kind", "todo", "--ref", "https://example.com/todo/1", "-t", "Fix", "fix it"))[0]
+	if out := f.ok("kind", id, "mr", "https://github.com/acme/repo/pull/7"); out != id+"  mr  https://github.com/acme/repo/pull/7\n" {
+		t.Errorf("kind printed %q", out)
+	}
+	if out := f.ok("kind", id, "none"); out != id+"  mr  https://github.com/acme/repo/pull/7\n" { // derived from the ref
+		t.Errorf("kind none printed %q", out)
+	}
+	if code, _, errOut := f.hc("kind", id, "chore"); code != 1 || !strings.Contains(errOut, "Unknown kind 'chore'") {
+		t.Errorf("a bad kind gave %d %q", code, errOut)
+	}
+	if code, _, errOut := f.hc("new", "--kind", "chore", "x"); code != 1 || !strings.Contains(errOut, "Unknown kind 'chore'") {
+		t.Errorf("new with a bad kind gave %d %q", code, errOut)
+	}
+	var listed []api.Task
+	if err := json.Unmarshal([]byte(f.ok("ls", "--json")), &listed); err != nil || len(listed) != 1 {
+		t.Fatalf("ls --json gave %d tasks, %v", len(listed), err)
+	}
+	if got := listed[0]; got.Kind != "" || got.ShownKind != "mr" || got.Ref != "https://github.com/acme/repo/pull/7" {
+		t.Errorf("ls --json: kind %q, shown %q, ref %q", got.Kind, got.ShownKind, got.Ref)
+	}
+}
+
 // hc ls -p keeps the tasks of a profile, with the tasks above and below them.
 func TestLsProfile(t *testing.T) {
 	f := newFixture(t)

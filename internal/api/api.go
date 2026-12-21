@@ -93,6 +93,9 @@ type Task struct {
 	CanReply  bool     `json:"can_reply"`
 	// Pinned says the task is pinned to the top of the board; PinnedAt says since when.
 	Pinned bool `json:"pinned"`
+	// ShownKind is what drives the task as the boards show it: its kind, else lead for a task that
+	// drives others, mr for a ref to a merge or pull request, untracked in a tracked profile, or empty.
+	ShownKind string `json:"shown_kind"`
 	// Master says the task is the one you talk to by voice; MasterAt says since when.
 	Master bool `json:"master"`
 	// TimerLeft is how many seconds the task's timer has left before it closes the task. Zero: no timer.

@@ -41,6 +41,7 @@ The same board in the browser:
 - a task can carry a timer, and closes itself when it runs out
 - a task or a schedule can pick the model and the effort level its sessions start with
 - the review queue shows what waits on you in Review, and how big each change is
+- a task can say what drives it: a merge request, a todo, an open question, or the tasks it leads, see [What drives a task](#what-drives-a-task)
 - with two profiles or more, a tab per profile shows only its tasks, on the terminal and the web board, see [Profile tabs](#profile-tabs)
 
 ## Requirements
@@ -131,6 +132,7 @@ Then:
 - `hc show <id>` prints a session and the end of its log
 - `hc new --timer 10m "<prompt>"` gives a task a timer, see [Timers](#timers)
 - `hc new --model sonnet --effort low "<prompt>"` picks the model and the effort level, see [Model and effort](#model-and-effort)
+- `hc new --kind todo --ref <url> "<prompt>"` and `hc kind <id> <kind> [<url>]` say what drives a task, see [What drives a task](#what-drives-a-task)
 - `hc new --parent <id> "<prompt>"`, `hc link <id> <parent>` and `hc unlink <id>` put a task under the one that drives it, see [Coordinators](#coordinators)
 - `hc inbox [<id>]` lists what a task heard from the tasks it drives
 - `hc handoff [init | path] [<id>]` prints a task's handoff file, `hc reset <id>` starts it again from there
@@ -161,6 +163,18 @@ Then:
 - on the web board, the tabs sit under the top bar and filter both Board and List; that browser keeps the tab picked
 - the counts at the top follow the tab: what waits for you, and how many tasks it shows
 - `hc ls -p <profile>`, or `--profile`, lists the tasks of one tab, and `GET /api/tasks?profile=<profile>` returns them
+
+## What drives a task
+
+- a task can carry a kind, what drives it, and a ref, the link to it
+- `mr`: a merge or pull request; `todo`: a todo kept elsewhere; `guide`: guidance or an open question, with no set end; `lead`: a coordinator that drives other tasks
+- `hc new --kind mr --ref https://github.com/acme/shop/pull/12 "<prompt>"` sets both on a new task
+- `hc kind <id> todo https://example.com/todo/42` sets them on a task already there, `hc kind <id> none` clears the kind
+- a task with no kind that drives others shows `lead`, and one whose ref is a merge or pull request shows `mr`
+- the KIND column of the terminal board shows it, and the detail of a task its kind and its ref; `C` hides the column
+- the web board puts a badge on each card, a link to the ref, a Kind column in the List, and a sort by kind
+- `tracked = ["work"]` in the config names the profiles whose tasks should say what drives them: one that says nothing shows `untracked`, in red, until you set its kind
+- `PATCH /api/tasks/<id>` takes `kind` and `ref`, and every task in the API carries `kind` and `ref` as set, and `shown_kind` as the boards show it; `hc ls --json` too
 
 ## Where sessions run
 
@@ -396,6 +410,7 @@ Then:
 - `persona_pattern` names the skills that count as a persona, by default `(^|[-_])(developer|reviewer|architect|researcher|planner|tester)($|[-_])`
 - `workdir = "~/code"` makes `hc new -C myidea` mean `~/code/myidea`
 - `done_hide_after = "12h"` hides a task that has been in Done that long, as `h` does; `0` never does; a pinned task, or one you showed again with `h`, stays
+- `tracked = ["work"]` shows `untracked` on the tasks of those profiles that do not say what drives them, see [What drives a task](#what-drives-a-task)
 - `mouse = true` lets a click on a task id in an open session open that task; the board then takes the mouse, so Option-drag on macOS or Shift-drag elsewhere selects text
 - a `--dir` folder that does not exist yet is created after a y/n prompt
 

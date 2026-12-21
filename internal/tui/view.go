@@ -172,7 +172,7 @@ func columnHead(col column) string {
 
 // columns are the columns of the task table.
 var columns = []column{
-	{"TASK", false}, {"STATE", false}, {"PROFILE", false}, {"MODEL", false}, {"EFFORT", false}, {"PERSONA", false}, {"REPO", false}, {"TMUX", false}, {"AGE", true}, {"IDLE", true},
+	{"TASK", false}, {"STATE", false}, {"KIND", false}, {"PROFILE", false}, {"MODEL", false}, {"EFFORT", false}, {"PERSONA", false}, {"REPO", false}, {"TMUX", false}, {"AGE", true}, {"IDLE", true},
 	{"CTX", true}, {"IN", true}, {"OUT", true}, {"CACHE", true}, {"COST", true}, {"TIMER", true}, {"SCHEDULE", false}, {"TITLE", false}, {"LAST", false},
 }
 
@@ -281,7 +281,7 @@ func rowCells(row format.Row) []cell {
 		branch := format.Branch(row)
 		in, out, cache := format.TokenCells(a.Tokens)
 		cells := dimmed(t, []cell{
-			empty, c(store.StateName(a.State), stateStyles[a.State]), empty, empty, empty, c(board.Clip(a.Persona, 26), plain), empty, empty, empty, empty, empty,
+			empty, c(store.StateName(a.State), stateStyles[a.State]), empty, empty, empty, empty, c(board.Clip(a.Persona, 26), plain), empty, empty, empty, empty, empty,
 			c(in, dim), c(out, dim), c(cache, dim), empty, empty, empty,
 			c(board.Clip(branch+" "+a.Name+": "+a.Desc, 70), plain), empty,
 		})
@@ -328,7 +328,7 @@ func rowCells(row format.Row) []cell {
 		schedule, scheduleStyle = "-", dim
 	}
 	cells := []cell{
-		c(t.Short, plain), c(t.StateName, taskStyle(t)), c(board.Clip(profile, 12), profileStyle), c(board.Clip(model, 10), modelStyle),
+		c(t.Short, plain), c(t.StateName, taskStyle(t)), kindCell(t), c(board.Clip(profile, 12), profileStyle), c(board.Clip(model, 10), modelStyle),
 		c(effort, effortStyle),
 		c(board.Clip(persona, 26), personaStyle),
 		c(board.Clip(t.Repo, 16), plain), c(where, whereStyle), c(format.Human(t.Age), plain), c(format.Human(t.Idle), plain),
@@ -339,6 +339,18 @@ func rowCells(row format.Row) []cell {
 		c(schedule, scheduleStyle), c(title, plain), c(board.Clip(last, 80), dim)))
 	cells[0] = treeCell(row, cells[0])
 	return cells
+}
+
+// kindCell says what drives a task: mr, todo, guide, lead, or untracked, in faint red, for a task of
+// a tracked profile that says nothing.
+func kindCell(t *api.Task) cell {
+	switch t.ShownKind {
+	case "":
+		return c("-", dim)
+	case store.Untracked:
+		return c(t.ShownKind, alarm.Faint(true))
+	}
+	return c(t.ShownKind, plain)
 }
 
 // dimmed dims the cells of a task in Done, and of its child rows: one done a few minutes ago stays
@@ -844,6 +856,13 @@ func describe(t *api.Task) []cell {
 	if t.Parent != "" {
 		lines = append(lines, [2]string{"parent", board.Short(t.Parent)})
 	}
+	// What drives the task, and the link to it: a terminal opens a URL it shows.
+	if t.ShownKind != "" {
+		lines = append(lines, [2]string{"kind", t.ShownKind})
+	}
+	if t.Ref != "" {
+		lines = append(lines, [2]string{"ref", t.Ref})
+	}
 	// The first prompt stays in sight once Claude Code names the session otherwise.
 	if first := board.Clip(board.FirstLine(t.Prompt), 100); first != "" && first != t.Title {
 		lines = append(lines, [2]string{"prompt", first})
@@ -851,8 +870,11 @@ func describe(t *api.Task) []cell {
 	for _, line := range append(lines, [2]string{"resume", t.Resume}) {
 		label(line[0])
 		style := plain
-		if line[0] == "state" {
+		switch {
+		case line[0] == "state":
 			style = taskStyle(t)
+		case line[0] == "kind" && line[1] == store.Untracked:
+			style = alarm.Faint(true)
 		}
 		add(line[1]+"\n", style)
 	}

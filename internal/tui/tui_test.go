@@ -234,7 +234,7 @@ func TestRowsOrderFilterAndDone(t *testing.T) {
 	}
 	for _, piece := range []string{
 		"http://127.0.0.1:1", "3 of 4  (1 hidden)", "1 waiting for you", "<enter>", ")[3]",
-		"TASK      STATE", "need0001  Needs me  -        -      -       -        repo ", "title need0001 (closed)  Shall I?",
+		"TASK      STATE", "need0001  Needs me  -     -        -      -       -        repo ", "title need0001 (closed)  Shall I?",
 		"├─ Explore: look", "└─ command: make", "title run00001", "last run00001",
 		"tokens in 0 out 5.9k cache 0  cost $2.50",
 	} {
@@ -2105,7 +2105,7 @@ func TestTheModelColumn(t *testing.T) {
 	unknown := task("unk00001", "running", 1)
 	m := loaded(t, nil, chosen, reported, unknown)
 	view := m.View()
-	for _, piece := range []string{"MODEL", "cho00001  Running  -        sonnet  ", "rep00001  Running  -        haiku   ", "unk00001  Running  -        -       "} {
+	for _, piece := range []string{"MODEL", "cho00001  Running  -     -        sonnet  ", "rep00001  Running  -     -        haiku   ", "unk00001  Running  -     -        -       "} {
 		if !strings.Contains(view, piece) {
 			t.Errorf("the board lacks %q:\n%s", piece, view)
 		}
@@ -2120,7 +2120,7 @@ func TestTheEffortColumn(t *testing.T) {
 	unknown := task("unk00001", "running", 1)
 	m := loaded(t, nil, chosen, reported, unknown)
 	view := m.View()
-	for _, piece := range []string{"EFFORT", "cho00001  Running  -        -      low     ", "rep00001  Running  -        -      xhigh   ", "unk00001  Running  -        -      -       "} {
+	for _, piece := range []string{"EFFORT", "cho00001  Running  -     -        -      low     ", "rep00001  Running  -     -        -      xhigh   ", "unk00001  Running  -     -        -      -       "} {
 		if !strings.Contains(view, piece) {
 			t.Errorf("the board lacks %q:\n%s", piece, view)
 		}
@@ -2330,5 +2330,24 @@ func TestProfileTabs(t *testing.T) {
 	m, _ = press(t, m, "]")
 	if m.tab != "" || strings.Contains(m.View(), "[ ] switch") {
 		t.Errorf("one profile: tab %q", m.tab)
+	}
+}
+
+// The KIND column says what drives each task; the detail adds its ref.
+func TestTheKindColumn(t *testing.T) {
+	pr, loose, none := task("pr000001", "running", 1), task("loose001", "running", 1), task("none0001", "running", 1)
+	pr.ShownKind, pr.Ref, loose.ShownKind = "mr", "https://github.com/acme/repo/pull/7", "untracked"
+	view := loaded(t, nil, pr, loose, none).View()
+	for _, piece := range []string{"KIND", "pr000001  Running  mr         ", "loose001  Running  untracked  ", "none0001  Running  -          "} {
+		if !strings.Contains(view, piece) {
+			t.Errorf("the board lacks %q:\n%s", piece, view)
+		}
+	}
+	detail := render(describe(&pr))
+	if !strings.Contains(detail, "kind     mr\n") || !strings.Contains(detail, "ref      https://github.com/acme/repo/pull/7\n") {
+		t.Errorf("detail:\n%s", detail)
+	}
+	if detail := render(describe(&none)); strings.Contains(detail, "kind ") || strings.Contains(detail, "ref ") {
+		t.Errorf("a task without a kind shows one:\n%s", detail)
 	}
 }
