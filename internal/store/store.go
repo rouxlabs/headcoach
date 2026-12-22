@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -67,6 +68,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     titled     INTEGER NOT NULL DEFAULT 0,
     ai_title   TEXT NOT NULL DEFAULT '',
     custom_title TEXT NOT NULL DEFAULT '',
+    kind       TEXT NOT NULL DEFAULT '',
+    ref        TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
@@ -235,7 +238,12 @@ type Task struct {
 	SeenAt float64 `json:"seen_at"`
 	// Titled says the title was set in hc: t, hc new -t, a schedule's title. Claude Code's own names
 	// for the session do not replace it. -1: a task from before the column, not told yet.
-	Titled    int     `json:"titled"`
+	Titled int `json:"titled"`
+	// Kind says what drives the task, as it was set: one of Kinds, or empty. The boards show the kind
+	// derived from it, see ShownKind.
+	Kind string `json:"kind"`
+	// Ref is the URL of what drives the task: a merge or pull request, a todo. Empty: none.
+	Ref       string  `json:"ref"`
 	CreatedAt float64 `json:"created_at"`
 	UpdatedAt float64 `json:"updated_at"`
 	// Questions are those of the AskUserQuestion dialog the task waits on, as JSON, see Asked. Empty:
@@ -355,6 +363,8 @@ func Open(path string) (*Store, error) {
 		{"tasks", "titled", "INTEGER NOT NULL DEFAULT -1"}, // whose title came from where is told later
 		{"tasks", "ai_title", "TEXT NOT NULL DEFAULT ''"},
 		{"tasks", "custom_title", "TEXT NOT NULL DEFAULT ''"},
+		{"tasks", "kind", "TEXT NOT NULL DEFAULT ''"},
+		{"tasks", "ref", "TEXT NOT NULL DEFAULT ''"},
 		{"schedules", "timer", "INTEGER NOT NULL DEFAULT 0"},
 		{"schedules", "model", "TEXT NOT NULL DEFAULT ''"},
 		{"schedules", "effort", "TEXT NOT NULL DEFAULT ''"},
@@ -426,7 +436,7 @@ func (s *Store) addColumn(table, column, decl string) error {
 
 const taskColumns = "id, title, prompt, state, cwd, repo, branch, profile, source, ask, ask_kind, questions, last, remote," +
 	" persona, waiting, base, ends_at, model, effort, schedule, hidden, parent, pinned_at, master_at, delete_at, seen_at," +
-	" titled, created_at, updated_at"
+	" titled, kind, ref, created_at, updated_at"
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -434,7 +444,7 @@ func scanTask(row scanner) (*Task, error) {
 	var t Task
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.State, &t.Cwd, &t.Repo, &t.Branch, &t.Profile, &t.Source,
 		&t.Ask, &t.AskKind, &t.Questions, &t.Last, &t.Remote, &t.Persona, &t.Waiting, &t.Base, &t.EndsAt, &t.Model, &t.Effort, &t.Schedule, &t.Hidden, &t.Parent, &t.PinnedAt, &t.MasterAt,
-		&t.DeleteAt, &t.SeenAt, &t.Titled, &t.CreatedAt, &t.UpdatedAt)
+		&t.DeleteAt, &t.SeenAt, &t.Titled, &t.Kind, &t.Ref, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -496,9 +506,9 @@ func (s *Store) CreateTask(t Task, by string) (*Task, error) {
 		t.Source = "manual"
 	}
 	_, err := s.Exec(
-		"INSERT INTO tasks ("+taskColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		"INSERT INTO tasks ("+taskColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		t.ID, t.Title, t.Prompt, t.State, t.Cwd, t.Repo, t.Branch, t.Profile, t.Source, t.Ask, t.AskKind, t.Questions, t.Last,
-		t.Remote, t.Persona, t.Waiting, t.Base, t.EndsAt, t.Model, t.Effort, t.Schedule, false, t.Parent, 0, 0, 0, 0, t.Titled, now, now,
+		t.Remote, t.Persona, t.Waiting, t.Base, t.EndsAt, t.Model, t.Effort, t.Schedule, false, t.Parent, 0, 0, 0, 0, t.Titled, t.Kind, t.Ref, now, now,
 	)
 	if err != nil {
 		return nil, err
@@ -514,6 +524,40 @@ var taskFields = map[string]bool{
 	"title": true, "prompt": true, "state": true, "cwd": true, "repo": true, "branch": true, "profile": true,
 	"source": true, "ask": true, "ask_kind": true, "questions": true, "last": true, "remote": true, "persona": true,
 	"waiting": true, "base": true, "ends_at": true, "hidden": true, "parent": true, "delete_at": true, "titled": true,
+	"kind": true, "ref": true,
+}
+
+// Kinds are what can drive a task: a merge or pull request, an outside todo, guidance or an open
+// question with no set end, or the tasks a coordinator leads.
+var Kinds = []string{"mr", "todo", "guide", "lead"}
+
+// Untracked is the kind shown for a task of a tracked profile that nothing says drives.
+const Untracked = "untracked"
+
+// prURL matches the URL of a merge request or a pull request.
+var prURL = regexp.MustCompile(`/-/merge_requests/\d+|/pull/\d+`)
+
+// ShownKind is the kind the boards show for a task: the one set, else lead for a task that drives
+// others, else mr for one whose ref is a merge or pull request, else untracked in a tracked profile.
+func ShownKind(t *Task, drives, tracked bool) string {
+	switch {
+	case t.Kind != "":
+		return t.Kind
+	case drives:
+		return "lead"
+	case prURL.MatchString(t.Ref):
+		return "mr"
+	case tracked:
+		return Untracked
+	}
+	return ""
+}
+
+// HasChildren says whether a task drives others.
+func (s *Store) HasChildren(id string) (bool, error) {
+	var n int
+	err := s.QueryRow("SELECT count(*) FROM tasks WHERE parent = ? AND id != ?", id, id).Scan(&n)
+	return n > 0, err
 }
 
 // UpdateTask changes some columns of a task and its updated_at. Without fields it only touches updated_at.

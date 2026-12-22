@@ -20,7 +20,7 @@ func names(layout []choice) string {
 	return strings.Join(out, " ")
 }
 
-const allColumns = "TASK STATE PROFILE MODEL EFFORT PERSONA REPO TMUX AGE IDLE CTX IN OUT CACHE COST TIMER SCHEDULE TITLE LAST"
+const allColumns = "TASK STATE KIND PROFILE MODEL EFFORT PERSONA REPO TMUX AGE IDLE CTX IN OUT CACHE COST TIMER SCHEDULE TITLE LAST"
 
 func TestTheColumnsViewHidesMovesAndSaves(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "columns")
@@ -30,13 +30,13 @@ func TestTheColumnsViewHidesMovesAndSaves(t *testing.T) {
 		t.Fatalf("without a file the layout is %q", names(m.layout))
 	}
 	m, _ = press(t, m, "C")
-	if m.view != viewColumns || !strings.Contains(m.View(), "[19 of 19 shown]") || !strings.Contains(m.View(), "always first") {
+	if m.view != viewColumns || !strings.Contains(m.View(), "[20 of 20 shown]") || !strings.Contains(m.View(), "always first") {
 		t.Fatalf("C did not open the columns:\n%s", m.View())
 	}
 
 	// PROFILE hidden, then MODEL moved up above STATE.
-	m, _ = press(t, m, "j", "j", " ", "j", "K", "K")
-	if got := names(m.layout); !strings.HasPrefix(got, "TASK MODEL STATE -PROFILE EFFORT") || m.colCursor != 1 {
+	m, _ = press(t, m, "j", "j", "j", " ", "j", "K", "K", "K")
+	if got := names(m.layout); !strings.HasPrefix(got, "TASK MODEL STATE KIND -PROFILE EFFORT") || m.colCursor != 1 {
 		t.Errorf("layout %q, cursor %d", got, m.colCursor)
 	}
 	// Nothing moves above TASK, and TASK and TITLE stay shown.
@@ -48,7 +48,7 @@ func TestTheColumnsViewHidesMovesAndSaves(t *testing.T) {
 	if !strings.Contains(m.notice, "TASK is always shown") || !m.layout[0].shown {
 		t.Errorf("space on TASK: %q", m.notice)
 	}
-	if data, err := os.ReadFile(path); err != nil || !strings.HasPrefix(string(data), "TASK\nMODEL\nSTATE\n-PROFILE\nEFFORT\n") {
+	if data, err := os.ReadFile(path); err != nil || !strings.HasPrefix(string(data), "TASK\nMODEL\nSTATE\nKIND\n-PROFILE\nEFFORT\n") {
 		t.Errorf("saved %q, %v", data, err)
 	}
 
@@ -78,7 +78,7 @@ func TestReadLayoutMendsTheFile(t *testing.T) {
 	}
 	// TASK goes first, TITLE is shown, NOPE and the second COST are dropped, the missing ones come in
 	// right after the column before them in the default order.
-	want := "TASK COST TIMER SCHEDULE TITLE LAST -STATE PROFILE MODEL EFFORT PERSONA REPO TMUX AGE IDLE CTX IN OUT CACHE"
+	want := "TASK COST TIMER SCHEDULE TITLE LAST -STATE KIND PROFILE MODEL EFFORT PERSONA REPO TMUX AGE IDLE CTX IN OUT CACHE"
 	if got := names(readLayout(path)); got != want {
 		t.Errorf("layout %q, want %q", got, want)
 	}
@@ -87,7 +87,7 @@ func TestReadLayoutMendsTheFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want = "TASK LAST STATE -PROFILE MODEL EFFORT PERSONA REPO TMUX AGE IDLE CTX IN OUT CACHE COST TIMER SCHEDULE TITLE"
+	want = "TASK LAST STATE KIND -PROFILE MODEL EFFORT PERSONA REPO TMUX AGE IDLE CTX IN OUT CACHE COST TIMER SCHEDULE TITLE"
 	if got := names(readLayout(path)); got != want {
 		t.Errorf("an older file gave %q, want %q", got, want)
 	}

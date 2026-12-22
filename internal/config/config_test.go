@@ -62,7 +62,7 @@ func TestDefaultsWhenTheFileIsMissing(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Profiles, []Profile{{"default", "claude"}}) {
 		t.Errorf("profiles = %v", cfg.Profiles)
 	}
-	if len(cfg.RepoRoots) != 0 || cfg.TmuxSession != "" || !cfg.PrivateTmux || cfg.Mouse {
+	if len(cfg.RepoRoots) != 0 || cfg.TmuxSession != "" || !cfg.PrivateTmux || cfg.Mouse || len(cfg.Tracked) != 0 {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
 	if want := filepath.Join(tmp, "default-state", "board.db"); cfg.DB != want {
@@ -80,6 +80,7 @@ repo_roots = ["~/code", "/srv/repos"]
 tmux_session = "main"
 private_tmux = false
 mouse = true
+tracked = ["team"]
 [profiles]
 team = "claude-team"
 personal = "claude-personal --verbose"
@@ -103,6 +104,9 @@ personal = "claude-personal --verbose"
 	}
 	if !cfg.Mouse {
 		t.Error("mouse = true was not read")
+	}
+	if !reflect.DeepEqual(cfg.Tracked, []string{"team"}) {
+		t.Errorf("tracked = %v", cfg.Tracked)
 	}
 }
 

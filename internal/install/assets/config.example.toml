@@ -55,6 +55,11 @@ theme = "terminal"
 # Without it, tab picks the task ids in turn and enter opens one.
 mouse = false
 
+# Profiles whose tasks should say what drives them: a merge request, a todo, guidance, or the tasks a
+# coordinator leads, set with hc new --kind or hc kind. A task of such a profile that says nothing
+# shows untracked on the boards.
+# tracked = ["work"]
+
 # Profile name = command that launches Claude Code for it.
 # A session whose CLAUDE_CONFIG_DIR ends with the profile name is filed under that profile.
 # With several accounts, name one profile per CLAUDE_CONFIG_DIR, for example:

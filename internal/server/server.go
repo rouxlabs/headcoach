@@ -790,8 +790,13 @@ func (s *Server) view(task *store.Task, detail bool) (*api.Task, error) {
 	if task.MasterAt > 0 {
 		tags = append(tags, "master")
 	}
+	kind, err := s.shownKind(task)
+	if err != nil {
+		return nil, err
+	}
 	out := &api.Task{
 		Task:        *task,
+		ShownKind:   kind,
 		Short:       board.Short(task.ID),
 		StateName:   store.StateNames[task.State],
 		Live:        sess != nil,
@@ -1253,6 +1258,10 @@ func (s *Server) createTask(r *http.Request) (any, error) {
 	if err := launchFields(data, launch); err != nil {
 		return nil, err
 	}
+	drive := store.Fields{}
+	if err := kindFields(data, drive); err != nil {
+		return nil, err
+	}
 	model, _ := launch["model"].(string)
 	effort, _ := launch["effort"].(string)
 	from, err := s.caller(r)
@@ -1285,6 +1294,11 @@ func (s *Server) createTask(r *http.Request) (any, error) {
 	}
 	if task != nil && parent != "" {
 		if err := s.st.UpdateTask(task.ID, store.Fields{"parent": parent}); err != nil {
+			return nil, err
+		}
+	}
+	if task != nil && len(drive) > 0 {
+		if err := s.st.UpdateTask(task.ID, drive); err != nil {
 			return nil, err
 		}
 	}
@@ -1425,6 +1439,10 @@ func (s *Server) patchTask(r *http.Request) (any, error) {
 			return nil, err
 		}
 	}
+	drive := store.Fields{}
+	if err := kindFields(data, drive); err != nil {
+		return nil, err
+	}
 	from, err := s.caller(r)
 	if err != nil {
 		return nil, err
@@ -1464,6 +1482,11 @@ func (s *Server) patchTask(r *http.Request) (any, error) {
 			return nil, err
 		}
 		if err := s.st.UpdateTask(task.ID, store.Fields{"ends_at": endsAt(timer)}); err != nil {
+			return nil, err
+		}
+	}
+	if len(drive) > 0 {
+		if err := s.st.UpdateTask(task.ID, drive); err != nil {
 			return nil, err
 		}
 	}
