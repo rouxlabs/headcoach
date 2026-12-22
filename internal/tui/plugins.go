@@ -2,15 +2,77 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rouxlabs/headcoach/internal/config"
 )
+
+const (
+	statusPoll  = 30 * time.Second // between two runs of the status commands
+	statusWait  = 10 * time.Second // a stuck status command is given up on
+	statusWidth = 30               // the most cells a status takes on its tab
+)
+
+// pluginStatus is what the status command of a plugin said last.
+type pluginStatus struct {
+	text    string // the first line it printed, cleaned
+	failed  bool   // its last run failed
+	reading bool   // a run is on its way: one at a time
+}
+
+type (
+	// statusPollMsg asks for the next run of the status commands.
+	statusPollMsg struct{}
+	// statusMsg carries what the status command of a plugin printed.
+	statusMsg struct {
+		plugin, text string
+		err          error
+	}
+)
+
+// runStatus runs a status command and returns what it printed. Tests replace it.
+var runStatus = func(ctx context.Context, command string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
+	// A session of its own: the command cannot prompt on the board's terminal, and what it started
+	// is killed with it.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second // something left running may hold the output open
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		err = errors.New("no answer in " + statusWait.String())
+	case errors.Is(err, exec.ErrWaitDelay): // the command itself left well
+		err = nil
+	case errors.As(err, &exit) && cleanLine(string(exit.Stderr)) != "":
+		err = errors.New(cleanLine(string(exit.Stderr)))
+	}
+	return out, err
+}
+
+// cleanLine is the first line a command printed, without its escapes and control characters: the
+// output of a command is not the board's to draw as it is.
+func cleanLine(out string) string {
+	line, _, _ := strings.Cut(out, "\n")
+	line = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, ansi.Strip(line))
+	return strings.TrimSpace(line)
+}
 
 // pluginIndex is the place of the plugin of this name among the plugins, -1 for none.
 func (m model) pluginIndex(name string) int {
@@ -21,8 +83,10 @@ func (m model) pluginIndex(name string) int {
 func (m model) watching() bool { return m.view == viewBoard && m.pluginTab != "" }
 
 // leavePlugin takes the plugin whose tab the board is on out of the frame, and puts the board on its
-// task tab. Its command runs on, and is told it lost the focus when it had it.
+// task tab. Its command runs on, and is told it lost the focus when it had it. Its status is read at
+// once: it may have changed in there.
 func (m *model) leavePlugin() tea.Cmd {
+	i := m.pluginIndex(m.pluginTab)
 	m.session.focus(false) // syncFocus sees only what the frame shows
 	m.session, m.pluginTab = nil, ""
 	if m.view == viewEmbed {
@@ -31,7 +95,10 @@ func (m *model) leavePlugin() tea.Cmd {
 	if m.noteBack == viewEmbed { // a note opened over the plugin closes on the board
 		m.noteBack = viewBoard
 	}
-	return nil
+	if i < 0 {
+		return nil
+	}
+	return m.readStatus(m.plugins[i])
 }
 
 // watchKey handles a key on the tab of a plugin being watched: there is no row to act on, so only
@@ -105,6 +172,53 @@ func endPlugins(running map[string]*embedded) {
 		case <-time.After(hangUpWait): // something out of its process group holds the pty
 		}
 	}
+}
+
+// readStatus runs the status command of a plugin, unless it has none or a run is on its way.
+func (m *model) readStatus(p config.Plugin) tea.Cmd {
+	s := m.status[p.Name]
+	if p.Status == "" || s.reading {
+		return nil
+	}
+	s.reading = true
+	m.setStatus(p.Name, s)
+	name, command := p.Name, p.Status
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), statusWait)
+		defer cancel()
+		out, err := runStatus(ctx, command)
+		if err != nil {
+			return statusMsg{plugin: name, err: err}
+		}
+		return statusMsg{plugin: name, text: clipEnd(cleanLine(string(out)), statusWidth)}
+	}
+}
+
+func (m *model) setStatus(plugin string, s pluginStatus) {
+	if m.status == nil {
+		m.status = map[string]pluginStatus{}
+	}
+	m.status[plugin] = s
+}
+
+// pluginUpdate handles what the status commands send; took is false for anything else.
+func (m model) pluginUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
+	switch msg := msg.(type) {
+	case statusPollMsg:
+		var cmds []tea.Cmd
+		for _, p := range m.plugins {
+			cmds = append(cmds, m.readStatus(p))
+		}
+		next := tea.Tick(statusPoll, func(time.Time) tea.Msg { return statusPollMsg{} })
+		return m, tea.Batch(append(cmds, next)...), true
+	case statusMsg:
+		if msg.err != nil && !m.status[msg.plugin].failed {
+			m.say(msg.plugin+" status: "+msg.err.Error(), true)
+		}
+		m.setStatus(msg.plugin, pluginStatus{text: msg.text, failed: msg.err != nil})
+		return m, nil, true
+	}
+	return m, nil, false
 }
 
 // startPlugin runs the command of a plugin in the board's frame, in the workdir or the home folder.

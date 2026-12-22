@@ -22,6 +22,8 @@ type Profile struct {
 type Plugin struct {
 	Name    string `toml:"name"`
 	Command string `toml:"command"`
+	// Status is a command whose first line shows on the tab; empty for none.
+	Status string `toml:"status"`
 }
 
 // Config holds every setting, with its default when the file does not set it.

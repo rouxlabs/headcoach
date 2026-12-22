@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -441,4 +442,148 @@ func TestEmbedFocusAsked(t *testing.T) {
 	f.print(t, s, "\x1b[?1004h")
 	send(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	f.typed(t, "x")
+}
+
+// fakeStatus replaces the runner of the status commands: it prints out, and records what was asked.
+func fakeStatus(t *testing.T, out string, err error) *[]string {
+	t.Helper()
+	var ran []string
+	saved := runStatus
+	runStatus = func(_ context.Context, command string) ([]byte, error) {
+		ran = append(ran, command)
+		return []byte(out), err
+	}
+	t.Cleanup(func() { runStatus = saved })
+	return &ran
+}
+
+// statused is a board whose plugin Watch has a status command, after a plugin that has none.
+func statused(t *testing.T) model {
+	t.Helper()
+	m := plugged(t, "sleep 30", "work")
+	m.plugins = []config.Plugin{{Name: "Top", Command: "top"}, {Name: "Watch", Command: "sleep 30", Status: "mytool status"}}
+	return m
+}
+
+// statusOf runs the status command of Watch as the poll does, and hands its answer to the board.
+func statusOf(t *testing.T, m model) model {
+	t.Helper()
+	cmd := m.readStatus(m.plugins[1])
+	if cmd == nil {
+		t.Fatal("the status command did not run")
+	}
+	return send(t, m, cmd())
+}
+
+// The first line a status command printed shows on its tab, cleaned and cut; nothing leaves the name.
+func TestPluginStatus(t *testing.T) {
+	for out, want := range map[string]string{
+		"3 new\n":                       " Watch 3 new ",
+		"  4 done  \nsecond line\n":     " Watch 4 done ",
+		"\x1b[31m1 new\x1b[0m\n":        " Watch 1 new ",
+		"\x1b]0;title\abell\a and\ttab": " Watch bell andtab ",
+		"":                              " Watch ",
+		strings.Repeat("x", statusWidth+10) + "\n": " Watch " + strings.Repeat("x", statusWidth-1) + "… ",
+	} {
+		ran := fakeStatus(t, out, nil)
+		m := statusOf(t, statused(t))
+		if got, bar := text(m.tabCells()), "  All   Top  "+want+"  [ ] switch"; got != bar {
+			t.Errorf("%q: the tab line is %q, want %q", out, got, bar)
+		}
+		if !slices.Equal(*ran, []string{"mytool status"}) || m.notice != "" {
+			t.Errorf("%q: ran %q, notice %q", out, *ran, m.notice)
+		}
+	}
+}
+
+// The status is in the accent style until its tab is lit, and stays on the bar over the frame.
+func TestPluginStatusOnTheBar(t *testing.T) {
+	fakeStatus(t, "3 new", nil)
+	m := statusOf(t, statused(t))
+	if !strings.Contains(render(m.tabCells()), accent.Render(" 3 new")) {
+		t.Errorf("the tab line is %q", render(m.tabCells()))
+	}
+	m, _ = press(t, m, "[")
+	t.Cleanup(m.session.hangUp)
+	if bar := render(m.tabCells()); !strings.Contains(bar, accent.Reverse(true).Render(" 3 new")) || !strings.Contains(plainText(m.View()), " Watch 3 new ") {
+		t.Errorf("over the frame the tab line is %q", bar)
+	}
+}
+
+// A failure shows ? in place of the text, and says why once, until a run goes well again.
+func TestPluginStatusFails(t *testing.T) {
+	fakeStatus(t, "3 new", nil)
+	m := statusOf(t, statused(t))
+	fakeStatus(t, "half an answer", errors.New("no token"))
+	m = statusOf(t, m)
+	if got := text(m.tabCells()); !strings.Contains(got, " Watch ? ") || strings.Contains(got, "new") {
+		t.Errorf("the tab line is %q", got)
+	}
+	if m.notice != "Watch status: no token" || !m.noticeAlarm {
+		t.Errorf("notice %q", m.notice)
+	}
+	m.notice = ""
+	if m = statusOf(t, m); m.notice != "" {
+		t.Errorf("the second failure said %q", m.notice)
+	}
+	fakeStatus(t, "", nil)
+	m = statusOf(t, m)
+	fakeStatus(t, "", errors.New("no network"))
+	if m = statusOf(t, m); m.notice != "Watch status: no network" {
+		t.Errorf("after a good run the failure said %q", m.notice)
+	}
+}
+
+// The poll reads the plugins that have a status, one run at a time each.
+func TestPluginStatusPoll(t *testing.T) {
+	fakeStatus(t, "1 new", nil)
+	m := statused(t)
+	m, cmd, took := m.pluginUpdate(statusPollMsg{})
+	if !took || cmd == nil || !m.status["Watch"].reading {
+		t.Fatal("the poll did not read")
+	}
+	if _, asked := m.status["Top"]; asked {
+		t.Error("a plugin with no status was run")
+	}
+	if m.readStatus(m.plugins[1]) != nil {
+		t.Error("a second run started while the first is on its way")
+	}
+	if m = send(t, m, statusMsg{plugin: "Watch", text: "1 new"}); m.status["Watch"].reading {
+		t.Error("the run is still marked on its way")
+	}
+}
+
+// A command that ends in the background has its status read, like one that ends on its tab.
+func TestPluginStatusReadOnEndInBackground(t *testing.T) {
+	fakeStatus(t, "", nil)
+	m := statused(t)
+	m.plugins[1].Command = "exit 0"
+	m, _ = press(t, m, "[")
+	s := m.session
+	m, _ = press(t, m, "]")
+	leftAlone(t, s)
+	m.status["Watch"] = pluginStatus{} // as after the run the leaving asked for
+	if m = send(t, m, embedEndMsg{s}); !m.status["Watch"].reading {
+		t.Error("the end of the command did not read the status")
+	}
+}
+
+// Leaving the tab of a plugin reads its status, whether a key or the command's end did; giving the
+// keys back with Ctrl-] stays on the tab and reads nothing.
+func TestPluginStatusReadOnLeaving(t *testing.T) {
+	fakeStatus(t, "", nil)
+	m, _ := press(t, statused(t), "[", "a")
+	m = send(t, m, tea.KeyMsg{Type: tea.KeyCtrlCloseBracket})
+	if m.status["Watch"].reading {
+		t.Fatal("the status was read on the tab")
+	}
+	if m, _ = press(t, m, "]"); !m.status["Watch"].reading {
+		t.Error("] did not read the status")
+	}
+	m = statused(t)
+	m.plugins[1].Command = "exit 0"
+	m, _ = press(t, m, "[")
+	if m = ended(t, m); !m.status["Watch"].reading {
+		t.Error("the end of the command did not read the status")
+	}
 }

@@ -476,7 +476,11 @@ func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 			}
 			m.dropPlugin(s)
 			if s != m.session {
-				return m, nil, true
+				var cmd tea.Cmd
+				if i := m.pluginIndex(s.plugin); i >= 0 {
+					cmd = m.readStatus(m.plugins[i]) // read when the command ends, shown or not
+				}
+				return m, cmd, true
 			}
 			cmd := m.leavePlugin()
 			return m, tea.Batch(cmd, m.poll()), true
@@ -484,7 +488,8 @@ func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 		if msg.s != m.session {
 			return m, nil, true
 		}
-		return m.leaveEmbed(), m.poll(), true
+		m, cmd := m.leaveEmbed()
+		return m, cmd, true
 	case tea.KeyMsg:
 		if m.session == nil || m.view != viewEmbed {
 			return m, nil, false
@@ -495,7 +500,8 @@ func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 				return m, nil, true
 			}
 			m.session.hangUp()
-			return m.leaveEmbed(), m.poll(), true
+			m, cmd := m.leaveEmbed()
+			return m, cmd, true
 		}
 		return m, nil, true
 	case tea.MouseMsg:
@@ -518,12 +524,12 @@ func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 	return m, nil, false
 }
 
-// leaveEmbed goes back to the board, on the row of the session that was shown.
-func (m model) leaveEmbed() model {
+// leaveEmbed goes back to the board, on the row of the session that was shown, and polls it.
+func (m model) leaveEmbed() (model, tea.Cmd) {
 	m.jump = m.session.taskID
 	m.session, m.view = nil, viewBoard
 	m.rebuild()
-	return m
+	return m, m.poll()
 }
 
 // sessionFacts are the lines the header shows about an embedded session, from the board's own

@@ -141,7 +141,8 @@ type model struct {
 	// running are the plugins whose command runs, by name: from the first visit of its tab until it
 	// leaves by itself, or the board ends. A plugin shown is in session too.
 	running map[string]*embedded
-	newDir  string // the folder of the task being created
+	status  map[string]pluginStatus // by the name of the plugin
+	newDir  string                  // the folder of the task being created
 	// newProfile is the profile of the task being created; empty means the daemon's default.
 	newProfile  string
 	pickProfile int    // the cursor of the profile picker
@@ -265,6 +266,9 @@ func (m model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.poll(), tick(), m.takeMouse()}
 	if m.player != nil {
 		cmds = append(cmds, func() tea.Msg { return trackPollMsg{} })
+	}
+	if slices.ContainsFunc(m.plugins, func(p config.Plugin) bool { return p.Status != "" }) {
+		cmds = append(cmds, func() tea.Msg { return statusPollMsg{} })
 	}
 	switch m.view { // a view a reload put back loads at once, not at the next tick
 	case viewDetail:
@@ -618,26 +622,35 @@ func writeTab(path, tab string) error {
 // tabTasks are the tasks of the current tab, with the trees they are in.
 func (m model) tabTasks() []api.Task { return format.ByProfile(m.tasks, m.tab) }
 
-// tabCells draws the tab line: All, each profile and each plugin, the one shown highlighted.
+// tabCells draws the tab line: All, each profile and each plugin, the one shown highlighted. A
+// plugin's name is followed by what its status command said.
 func (m model) tabCells() []cell {
 	running := m.pluginTab
 	cells := []cell{c(" ", plain)}
-	add := func(name string, lit bool) {
-		style := dim
+	add := func(name string, lit bool, status pluginStatus) {
+		style, said := dim, accent
 		if lit {
-			style = accent.Reverse(true)
+			style, said = accent.Reverse(true), accent.Reverse(true)
 		}
-		cells = append(cells, c(" "+name+" ", style), c(" ", plain))
+		text := status.text
+		if status.failed {
+			text, said = "?", style
+		}
+		cells = append(cells, c(" "+name, style))
+		if text != "" {
+			cells = append(cells, c(" "+text, said))
+		}
+		cells = append(cells, c(" ", style), c(" ", plain))
 	}
 	for _, tab := range m.tabs() {
 		name := tab
 		if name == "" {
 			name = "All"
 		}
-		add(name, running == "" && tab == m.tab)
+		add(name, running == "" && tab == m.tab, pluginStatus{})
 	}
 	for _, p := range m.plugins {
-		add(p.Name, p.Name == running)
+		add(p.Name, p.Name == running, m.status[p.Name])
 	}
 	switch {
 	case running != "" && m.view == viewEmbed:
@@ -1033,6 +1046,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m, cmd, took := m.musicUpdate(msg); took {
+		return m, cmd
+	}
+	if m, cmd, took := m.pluginUpdate(msg); took {
 		return m, cmd
 	}
 	if m, cmd, took := m.embedUpdate(msg); took {

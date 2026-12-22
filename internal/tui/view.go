@@ -79,7 +79,8 @@ v               select: space ticks the task under the cursor, then x deletes, m
                 of the config, whose command draws live in the board's frame: a or enter goes
                 in, and every key then goes to it until ctrl-] gives the keys back to the board;
                 the command starts at the first visit, runs on when the tab is left, starts
-                again when it has left by itself, and ends with the board
+                again when it has left by itself, and ends with the board; the tab
+                shows what the plugin's status command prints
 :               command line: update, restart, columns, help, q
 u               update: install the latest release, after its notes and a yes; the board reloads itself
 o               order: by state, by idle time, by cost, by tokens used, by context size

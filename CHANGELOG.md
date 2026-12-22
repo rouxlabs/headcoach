@@ -6,7 +6,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ### Added
 
-- `[[plugins]]` in the config, each with a `name` and a `command`, adds tabs to the terminal board: a tab draws its command live inside the board's frame while `[` and `]` still switch tabs, `a` or `enter` enters it, and `Ctrl-]` gives the keys back to the board; the command starts at the first visit of its tab, runs on when the tab is left, starts again when it has left by itself, and ends with the board
+- `[[plugins]]` in the config, each with a `name` and a `command`, adds tabs to the terminal board: a tab draws its command live inside the board's frame while `[` and `]` still switch tabs, `a` or `enter` enters it, and `Ctrl-]` gives the keys back to the board; the command starts at the first visit of its tab, runs on when the tab is left, starts again when it has left by itself, and ends with the board; an optional `status` command shows its first line on the tab
 - `embed = true` in the config shows the session `a` enters inside the terminal board's frame, under the header and above the bottom line, instead of handing it the whole terminal; the header shows the session's task, profile, repo and branch, Claude Code's status line and mode line move into the frame's borders, and `Ctrl-]` comes back to the board
 
 ### Changed

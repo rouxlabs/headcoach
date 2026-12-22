@@ -85,6 +85,10 @@ default = "claude"
 # itself, and ends with the board. Each needs a name, unlike the other tabs', and a command, which
 # /bin/sh runs.
 # Keep these tables at the end of the file: a key written under one belongs to it.
+# The status, optional, is a command whose first line shows on the tab after the name, such as
+# "3 new": it runs at the start, every 30 seconds and when the tab is left. Keep the token of a
+# service out of this file: have the commands read it from the environment or a keychain.
 # [[plugins]]
 # name = "Watch"
 # command = "mytool"
+# status = "mytool status"
