@@ -108,6 +108,7 @@ Then:
 | `x` | delete from the board, with the tasks under it; `k` in place of `y` ends their sessions in the board's tmux too, never one in yours or in Herdr |
 | `X` | delete from the board in 10 minutes, without a question; `X` again keeps it |
 | `v` | select: `space` ticks tasks, then `x`, `m`, `p` or `h` deletes, moves, parks or hides all of them after one y / n, `esc` leaves |
+| `<` `=` `>` | previous track, play or pause, next track of Spotify, with `spotify = true` in the config; with `mouse = true` too, a click on `◀◀`, `▮▮` or `▶▶` at the end of the bottom line does the same |
 | `?` | help |
 | `Q` | quit |
 
@@ -412,6 +413,7 @@ Then:
 - `done_hide_after = "12h"` hides a task that has been in Done that long, as `h` does; `0` never does; a pinned task, or one you showed again with `h`, stays
 - `tracked = ["work"]` shows `untracked` on the tasks of those profiles that do not say what drives them, see [What drives a task](#what-drives-a-task)
 - `mouse = true` lets a click on a task id in an open session open that task; the board then takes the mouse, so Option-drag on macOS or Shift-drag elsewhere selects text
+- `spotify = true` shows the track Spotify plays at the bottom right of the board, with an equalizer that moves while it plays: `<` goes to the previous track, `=` plays or pauses, `>` goes to the next; macOS asks once to let your terminal control Spotify, Linux needs `playerctl`; with `mouse = true`, the buttons `◀◀ ▮▮ ▶▶` at the end of the line take a click
 - a `--dir` folder that does not exist yet is created after a y/n prompt
 
 ## Uninstall

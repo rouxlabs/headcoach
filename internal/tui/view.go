@@ -88,6 +88,8 @@ R               review queue: the tasks in Review, the one waiting longest first
 w               coordinator view: the tasks this one drives, or its parent drives, where each stands
                 and what waits on you among them
 C               columns: show, hide and reorder the columns of the board, kept after a restart
+< = >           previous track, play or pause, next track of Spotify, with spotify = true in the config;
+                the bottom line shows the track, and with mouse = true its buttons ◀◀ ▮▮ ▶▶ take a click
 ?               this help
 Q               quit (q or escape closes a view)`
 )

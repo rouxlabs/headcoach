@@ -8,6 +8,8 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 - a task can say what drives it: a merge request (`mr`), a todo (`todo`), an open question (`guide`) or the tasks it leads (`lead`), with a link to it; set it with `hc new --kind todo --ref <link>` or `hc kind <task> mr <link>`, see it in the KIND column of the terminal board, shown by default once `tracked` is set and from `C` otherwise, and as a badge on the web board, and add `tracked = ["work"]` to the config to have the tasks of that profile that say nothing marked `untracked`
 - a tab per profile on the terminal and the web board, for a board that runs sessions from several profiles: `All` shows everything, a profile's tab only its tasks and the tasks they drive or that drive them; press `[` and `]` on the terminal board, click a tab on the web board, or run `hc ls -p work`; the counts at the top follow the tab, and both boards open on the tab you picked last
+- `spotify = true` in the config shows the track Spotify plays at the bottom right of the terminal board, with a small equalizer that moves while it plays, and `<`, `=` and `>` go to the previous track, play or pause, and go to the next, without leaving the terminal
+- with `mouse = true` too, the Spotify corner of the terminal board ends with the buttons `◀◀`, `▮▮` and `▶▶`: a click goes to the previous track, plays or pauses, or goes to the next
 
 ## [1.5.0] - 2026-12-19
 
