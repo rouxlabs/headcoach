@@ -74,6 +74,8 @@ v               select: space ticks the task under the cursor, then x deletes, m
                 every ticked task after one y / n, escape leaves
 /               fuzzy filter by title, repo or task id, the cursor on the best fit: "hcfz" finds
                 "headcoach fuzzy"; the arrows move the cursor as you type, escape clears
+[ / ]           previous or next tab, with two profiles or more in the config: All, then one per
+                profile, each with the tasks above and below its own
 :               command line: update, restart, columns, help, q
 u               update: install the latest release, after its notes and a yes; the board reloads itself
 o               order: by state, by idle time, by cost, by tokens used, by context size
@@ -499,9 +501,11 @@ func tableLines(columns []column, widths []int, rows [][]cell, cursor, width int
 // header is the k9s-style block above the table: the facts on the left, key hints in the middle,
 // the logo on the right. Hints and logo give way on a narrow terminal.
 func (m model) header() []string {
+	// The counts follow the tab.
+	tabbed := m.tabTasks()
 	count := map[string]int{}
-	for i := range m.tasks {
-		count[m.tasks[i].State]++
+	for i := range tabbed {
+		count[tabbed[i].State]++
 	}
 	pair := func(name string, value []cell) string {
 		return render(append([]cell{c(fmt.Sprintf("%-*s", labelWidth, name+":"), accent)}, value...))
@@ -510,7 +514,7 @@ func (m model) header() []string {
 	if m.down != "" {
 		board = []cell{c(m.client.URL+"  "+m.down+" (retrying)", alarm)}
 	}
-	tasks := fmt.Sprintf("%d of %d", m.shownTasks(), len(m.tasks))
+	tasks := fmt.Sprintf("%d of %d", m.shownTasks(), len(tabbed))
 	if hidden := m.hiddenTasks(); hidden > 0 && !m.showDone {
 		tasks += fmt.Sprintf("  (%d hidden)", hidden)
 	}
@@ -751,8 +755,9 @@ func (m model) shownTasks() int {
 // hiddenTasks counts the done tasks hidden from the board.
 func (m model) hiddenTasks() int {
 	hidden := 0
-	for i := range m.tasks {
-		if m.tasks[i].State == "done" && m.tasks[i].Hidden {
+	tabbed := m.tabTasks()
+	for i := range tabbed {
+		if tabbed[i].State == "done" && tabbed[i].Hidden {
 			hidden++
 		}
 	}

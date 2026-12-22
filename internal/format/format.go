@@ -212,6 +212,55 @@ func TreeRows(tasks []api.Task, by string) []Row {
 	return rows
 }
 
+// ByProfile keeps the tasks of a profile, with every task above them and every task below them, so
+// that a tab never cuts a tree: a coordinator and the tasks it drives show together. The order stays.
+// An empty profile keeps every task.
+func ByProfile(tasks []api.Task, profile string) []api.Task {
+	if profile == "" {
+		return tasks
+	}
+	byID := map[string]*api.Task{}
+	kids := map[string][]string{}
+	for i := range tasks {
+		byID[tasks[i].ID] = &tasks[i]
+	}
+	for i := range tasks {
+		if p := tasks[i].Parent; p != "" && p != tasks[i].ID {
+			kids[p] = append(kids[p], tasks[i].ID)
+		}
+	}
+	keep, below := map[string]bool{}, map[string]bool{}
+	var down func(id string)
+	down = func(id string) {
+		if below[id] {
+			return
+		}
+		below[id] = true
+		keep[id] = true
+		for _, kid := range kids[id] {
+			down(kid)
+		}
+	}
+	for i := range tasks {
+		if tasks[i].Profile != profile {
+			continue
+		}
+		down(tasks[i].ID)
+		// Up the tree to its top; a loop, which the daemon refuses, stops it.
+		seen := map[string]bool{tasks[i].ID: true}
+		for up := byID[tasks[i].Parent]; up != nil && !seen[up.ID]; up = byID[up.Parent] {
+			seen[up.ID], keep[up.ID] = true, true
+		}
+	}
+	out := []api.Task{}
+	for i := range tasks {
+		if keep[tasks[i].ID] {
+			out = append(out, tasks[i])
+		}
+	}
+	return out
+}
+
 // Drives marks a task that drives others with how many: "▾ 2". Empty for one that drives none.
 func Drives(kids int) string {
 	if kids == 0 {

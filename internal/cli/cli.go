@@ -123,6 +123,7 @@ func init() {
 		{name: "ls", help: "list tasks as a tree", run: cmdLs, flags: []flag{
 			{name: "all", short: "a", help: "include done tasks"},
 			{name: "orphans", help: "list the sessions of the board's tmux that belong to no task instead; hc rm --orphans ends them"},
+			{name: "profile", short: "p", value: true, help: "only the tasks of this profile, with the tasks above and below them"},
 			{name: "sort", short: "s", value: true, help: "state (default); idle, the most recently active first; cost, tokens or ctx, the biggest first"},
 			jsonFlag,
 		}},
@@ -400,7 +401,8 @@ func cmdLs(e *env, p parsed) error {
 				format.Counted(n, "session")), "dim"))
 		}
 	}()
-	board, err := e.client.Board()
+	profile := p.get("profile", "")
+	board, err := e.client.BoardOf(profile)
 	if err != nil {
 		return err
 	}
@@ -415,6 +417,10 @@ func cmdLs(e *env, p parsed) error {
 	}
 	if p.has("json") {
 		return e.json(tasks)
+	}
+	if len(tasks) == 0 && profile != "" {
+		e.printf("No open tasks in profile %s.\n", profile)
+		return nil
 	}
 	if len(tasks) == 0 {
 		e.printf("No open tasks. Start a Claude session, or add one with: hc new\n")
@@ -1255,7 +1261,7 @@ func cmdTUI(e *env, p parsed) error {
 	}
 	state := filepath.Dir(cfg.DB)
 	return runTUI(e.client, p.get("theme", cfg.Theme), cfg.Workdir, cfg.ProfileNames(),
-		filepath.Join(state, "columns"), filepath.Join(state, "welcomed"), cfg.Mouse)
+		filepath.Join(state, "columns"), filepath.Join(state, "tab"), filepath.Join(state, "welcomed"), cfg.Mouse)
 }
 
 // --- setup ---------------------------------------------------------------------------

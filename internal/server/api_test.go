@@ -612,6 +612,28 @@ func TestListTasksMostRecentFirst(t *testing.T) {
 	eq(t, ids(f.get("/api/tasks")), []string{"t-new", "t-old"})
 }
 
+// ?profile= keeps the tasks of a profile and the trees they are in; without it, every task shows.
+func TestListTasksOfAProfile(t *testing.T) {
+	f := newFixture(t)
+	for _, x := range []store.Task{
+		{ID: "t-lone", Profile: "team"}, {ID: "t-mine", Profile: "personal"},
+		{ID: "t-boss", Profile: "personal"}, {ID: "t-kid", Profile: "team", Parent: "t-boss"}, {ID: "t-grand", Profile: "personal", Parent: "t-kid"},
+	} {
+		x.Title = x.ID
+		f.st.CreateTask(x, "you")
+	}
+	sorted := func(r response) []string {
+		out := ids(r)
+		sort.Strings(out)
+		return out
+	}
+	eq(t, sorted(f.ok(f.get("/api/tasks"))), []string{"t-boss", "t-grand", "t-kid", "t-lone", "t-mine"})
+	eq(t, sorted(f.ok(f.get("/api/tasks?profile="))), []string{"t-boss", "t-grand", "t-kid", "t-lone", "t-mine"})
+	eq(t, sorted(f.ok(f.get("/api/tasks?profile=team"))), []string{"t-boss", "t-grand", "t-kid", "t-lone"})
+	eq(t, sorted(f.ok(f.get("/api/tasks?profile=personal"))), []string{"t-boss", "t-grand", "t-kid", "t-mine"})
+	eq(t, f.ok(f.get("/api/tasks?profile=nobody")).data["tasks"], []any{})
+}
+
 func TestADoneTaskStaysOnTheBoardUntilYouHideIt(t *testing.T) {
 	f := newFixture(t)
 	f.st.CreateTask(store.Task{ID: "t-done", Title: "done"}, "you")

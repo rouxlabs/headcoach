@@ -90,6 +90,11 @@ button, select, textarea, input { font: inherit; color: inherit; }
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 16px; }
 .top h1 { font-size: 18px; font-weight: 600; margin: 0; letter-spacing: -.01em; color: var(--heading); }
 .top .grow { flex: 1; }
+.tabs { display: flex; gap: 4px; margin: -4px 0 12px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.tabs[hidden] { display: none; }
+.tab { background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 6px 12px; font: inherit; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.tab:hover { color: var(--fg); }
+.tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
 .attn { font-size: 13px; color: var(--need); font-weight: 500; }
 .btn {
   background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer;
@@ -433,6 +438,7 @@ a.tag:hover { background: var(--accent); color: var(--on-accent); }
   </div>
   <button class="btn primary" id="newbtn" type="button">New task</button>
 </header>
+<nav class="tabs" id="tabs" role="tablist" aria-label="Profile" hidden></nav>
 
 <form class="panel" id="newpanel" hidden>
   <label class="label" for="new-prompt">What should the agent do?</label>
@@ -468,6 +474,10 @@ const POLL_MS = 2000;
 let tasks = [], detail = null, team = null, openId = null, dragId = null, view = "board";
 let boardSig = "", detailSig = "", loaded = false, confirmDelete = false, editingTitle = false;
 try { if (localStorage.getItem("view") === "list") view = "list"; } catch (err) {}
+// tab is the profile whose tasks the board and the list show, with the trees they are in; empty shows
+// all. This browser keeps it. profiles are those of the config, in its order.
+let tab = "", profiles = [];
+try { tab = localStorage.getItem("tab") || ""; } catch (err) {}
 // folded says which states show only their name and count, on the board, the list and a phone: Parked
 // and Done until this browser opens them.
 let folded = { parked: true, done: true };
@@ -715,7 +725,30 @@ function tree(list) {
   return out;
 }
 
+// ofProfile keeps the tasks of a profile, with every task above and below them, so that a tab never
+// cuts a tree, as the daemon's ?profile= does. An empty profile keeps them all.
+function ofProfile(list, profile) {
+  if (!profile) return list;
+  const byId = new Map(list.map(t => [t.id, t])), kids = {}, keep = new Set(), below = new Set();
+  for (const t of list) if (t.parent && t.parent !== t.id) (kids[t.parent] ||= []).push(t.id);
+  const down = id => { if (below.has(id)) return; below.add(id); keep.add(id); (kids[id] || []).forEach(down); };
+  for (const t of list) {
+    if (t.profile !== profile) continue;
+    down(t.id);
+    for (let up = byId.get(t.parent), seen = new Set([t.id]); up && !seen.has(up.id); up = byId.get(up.parent)) { seen.add(up.id); keep.add(up.id); }
+  }
+  return list.filter(t => keep.has(t.id));
+}
+// shown is what the board and the list show: the tasks of the tab.
+const shown = () => ofProfile(tasks, tab);
+function renderTabs() {
+  const el = $("#tabs");
+  el.hidden = profiles.length < 2;
+  el.innerHTML = ["", ...profiles].map(p => `<button class="tab" type="button" role="tab" data-tab="${esc(p)}" aria-selected="${p === tab}">${p ? esc(p) : "All"}</button>`).join("");
+}
+
 function listHtml() {
+  const tasks = shown();
   // The rows of a folded state give way to one row with its count, at the bottom, which opens it.
   const folds = STATES.filter(s => foldable(s.id)).map(s => {
     const n = tasks.filter(t => t.state === s.id).length;
@@ -731,7 +764,8 @@ function listHtml() {
 }
 
 function renderBoard() {
-  const n = tasks.filter(t => t.state === "needs").length;
+  // The count of what waits on you follows the tab.
+  const n = shown().filter(t => t.state === "needs").length;
   $("#attn").textContent = n ? `${n} waiting for you` : "";
   const sum = { in: 0, out: 0, cache_read: 0, cache_write: 0 };
   for (const t of tasks) for (const k in sum) sum[k] += (t.tokens || {})[k] || 0;
@@ -746,14 +780,14 @@ function renderBoard() {
       You can also add one with New task, or from a shell with <code>hc new "fix the flaky test"</code>.</div>`;
     return;
   }
-  const list = view === "list" && !narrow.matches;
+  const list = view === "list" && !narrow.matches, tabbed = shown();
   el.className = list ? "list" : "board";
   el.style.gridTemplateColumns = "";
   if (list) { el.innerHTML = listHtml(); return; }
   // A folded column stays a drop target, narrower.
   el.style.gridTemplateColumns = STATES.map(s => folded[s.id] ? "minmax(140px, .5fr)" : "minmax(200px, 1fr)").join(" ");
   el.innerHTML = STATES.map(s => {
-    const list = (sortBy === "state" ? pinFirst(tasks) : sorted(tasks)).filter(t => t.state === s.id);
+    const list = (sortBy === "state" ? pinFirst(tabbed) : sorted(tabbed)).filter(t => t.state === s.id);
     const head = foldable(s.id) ? foldHead(s.id, list.length)
       : `<div class="col-head"><span class="dot"></span><h2>${s.name}</h2><span class="n">${list.length}</span></div>`;
     const cards = folded[s.id] ? "" : `<div class="cards">${list.map(cardHtml).join("") || `<div class="empty">Nothing here</div>`}</div>`;
@@ -1042,6 +1076,11 @@ document.addEventListener("click", e => {
     try { localStorage.setItem("view", view); } catch (err) {}
     renderBoard(); return;
   }
+  if (t.dataset.tab !== undefined) {
+    tab = t.dataset.tab;
+    try { localStorage.setItem("tab", tab); } catch (err) {}
+    renderTabs(); renderBoard(); return;
+  }
   if (t.closest("a")) return;
   const opt = t.closest("[data-o]");
   if (opt) { pickOption(+opt.dataset.q, +opt.dataset.o); return; }
@@ -1178,6 +1217,9 @@ async function boot() {
   try {
     const meta = await api("GET", "/api/meta");
     $("#new-profile").innerHTML = meta.profiles.map(p => `<option>${esc(p)}</option>`).join("");
+    profiles = meta.profiles;
+    if (!profiles.includes(tab)) tab = "";
+    renderTabs();
     $("#dirs").innerHTML = meta.dirs.map(d => `<option value="${esc(d)}"></option>`).join("");
     configTheme = meta.theme || "terminal";
     try { localStorage.setItem("config-palette", configTheme); } catch (err) {}

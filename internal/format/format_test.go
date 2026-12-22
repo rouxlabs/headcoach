@@ -385,3 +385,42 @@ func TestTeamCells(t *testing.T) {
 	eq(OnYouWhat(api.OnYou{Kind: "review", What: "PR #3"}), "in Review: PR #3")
 	eq(OnYouWhat(api.OnYou{Kind: "handoff", What: "a go"}), "a go")
 }
+
+// A tab keeps the tasks of its profile, with every task above and below them: a tree is never cut.
+func TestByProfile(t *testing.T) {
+	mk := func(id, profile, parent string) api.Task {
+		x := task(id, "running", 1)
+		x.Profile, x.Parent = profile, parent
+		return x
+	}
+	tasks := []api.Task{
+		mk("lone", "personal", ""),
+		mk("boss", "personal", ""), mk("kid", "work", "boss"), mk("grand", "personal", "kid"), mk("side", "personal", "boss"),
+		mk("top", "work", ""), mk("mid", "personal", "top"), mk("low", "personal", "mid"),
+		mk("orphan", "work", "gone"),
+		mk("loop1", "work", "loop2"), mk("loop2", "personal", "loop1"),
+		// A match under a task another match reached from below first: everything under it still shows.
+		mk("z", "work", "k"), mk("m", "work", ""), mk("k", "personal", "m"), mk("w", "personal", "k"),
+		mk("solo", "personal", ""),
+	}
+	ids := func(list []api.Task) []string {
+		out := []string{}
+		for _, x := range list {
+			out = append(out, x.ID)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		profile string
+		want    []string
+	}{
+		{"", ids(tasks)},
+		{"work", []string{"boss", "kid", "grand", "top", "mid", "low", "orphan", "loop1", "loop2", "z", "m", "k", "w"}},
+		{"personal", []string{"lone", "boss", "kid", "grand", "side", "top", "mid", "low", "loop1", "loop2", "z", "m", "k", "w", "solo"}},
+		{"nobody", []string{}},
+	} {
+		if got := ids(ByProfile(tasks, c.profile)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("ByProfile(%q) = %v, want %v", c.profile, got, c.want)
+		}
+	}
+}

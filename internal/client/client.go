@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -140,9 +141,17 @@ func (c *Client) Call(method, path string, in, out any) error {
 }
 
 // Board returns every task and the usage limits.
-func (c *Client) Board() (api.Tasks, error) {
+func (c *Client) Board() (api.Tasks, error) { return c.BoardOf("") }
+
+// BoardOf returns the tasks of one profile, with the trees they are in, and the usage limits. An
+// empty profile returns every task.
+func (c *Client) BoardOf(profile string) (api.Tasks, error) {
+	path := "/api/tasks"
+	if profile != "" {
+		path += "?profile=" + url.QueryEscape(profile)
+	}
 	var out api.Tasks
-	err := c.Call("GET", "/api/tasks", nil, &out)
+	err := c.Call("GET", path, nil, &out)
 	return out, err
 }
 

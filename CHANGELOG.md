@@ -4,6 +4,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- a tab per profile on the terminal and the web board, for a board that runs sessions from several profiles: `All` shows everything, a profile's tab only its tasks and the tasks they drive or that drive them; press `[` and `]` on the terminal board, click a tab on the web board, or run `hc ls -p work`; the counts at the top follow the tab, and both boards open on the tab you picked last
+
 ## [1.5.0] - 2026-12-19
 
 Talk to your board: mark one task as the master with `hc master <task>`, then `hc talk` speaks to it and prints its answer, from a phone or a push-to-talk key too. The web board answers a session's questions with buttons, turns links into links and folds Parked and Done; tasks take the names Claude Code gives them, Done empties itself after 12 hours, and the terminal board opens the tasks a task names. This release also closes the gaps a security read of the code found: run `hc update` and nothing else is needed.

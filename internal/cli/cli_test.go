@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"syscall"
 	"testing"
@@ -453,6 +454,43 @@ func TestReplyFromAnotherTask(t *testing.T) {
 	f.hook("Stop", "abcd1234-s1", "%1", map[string]any{"transcript_path": transcript, "last_assistant_message": "Stopped."})
 	if out := f.ok("show", "abcd"); !strings.Contains(out, "\nyou   | fix it\ntask  | [from task c0ffee00] stop there\n") {
 		t.Errorf("show does not name the sender:\n%s", out)
+	}
+}
+
+// hc ls -p keeps the tasks of a profile, with the tasks above and below them.
+func TestLsProfile(t *testing.T) {
+	f := newFixture(t)
+	f.cfg.Profiles = append(f.cfg.Profiles, config.Profile{Name: "personal", Command: "claude-personal"})
+	boss := strings.Fields(f.ok("new", "-p", "personal", "-t", "Boss", "drive"))[0]
+	kid := strings.Fields(f.ok("new", "-p", "team", "-t", "Kid", "--parent", boss, "do it"))[0]
+	lone := strings.Fields(f.ok("new", "-p", "team", "-t", "Lone", "alone"))[0]
+	listed := func(args ...string) []string {
+		var tasks []api.Task
+		if err := json.Unmarshal([]byte(f.ok(append([]string{"ls", "--json"}, args...)...)), &tasks); err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, x := range tasks {
+			ids = append(ids, x.Short)
+		}
+		sort.Strings(ids)
+		return ids
+	}
+	sorted := func(ids ...string) []string { sort.Strings(ids); return ids }
+	if got, want := listed(), sorted(boss, kid, lone); !reflect.DeepEqual(got, want) {
+		t.Errorf("ls = %v, want %v", got, want)
+	}
+	if got, want := listed("-p", "team"), sorted(boss, kid, lone); !reflect.DeepEqual(got, want) {
+		t.Errorf("ls -p team = %v, want %v", got, want)
+	}
+	if got, want := listed("--profile", "personal"), sorted(boss, kid); !reflect.DeepEqual(got, want) {
+		t.Errorf("ls --profile personal = %v, want %v", got, want)
+	}
+	if out := f.ok("ls", "-p", "personal"); !strings.Contains(out, "  Boss\n") || !strings.Contains(out, "└─ "+kid) || strings.Contains(out, "Lone") {
+		t.Errorf("ls -p personal:\n%s", out)
+	}
+	if out := f.ok("ls", "-p", "nobody"); out != "No open tasks in profile nobody.\n" {
+		t.Errorf("ls -p nobody = %q", out)
 	}
 }
 
