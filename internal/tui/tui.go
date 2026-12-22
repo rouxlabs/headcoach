@@ -230,7 +230,10 @@ type model struct {
 
 	waitTitle string
 	ticks     int
-	asked     int // counts the questions, so that a late answer to an abandoned one is dropped
+
+	player *player // the music player the bottom line shows and the keys < = > steer; nil when off
+	music  music
+	asked  int // counts the questions, so that a late answer to an abandoned one is dropped
 }
 
 func newModel(c *client.Client) model {
@@ -243,6 +246,9 @@ func newModel(c *client.Client) model {
 
 func (m model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.poll(), tick(), m.takeMouse()}
+	if m.player != nil {
+		cmds = append(cmds, func() tea.Msg { return trackPollMsg{} })
+	}
 	switch m.view { // a view a reload put back loads at once, not at the next tick
 	case viewDetail:
 		cmds = append(cmds, m.loadDetail())
@@ -877,6 +883,9 @@ func (m *model) welcome(path string, show bool) {
 // --- update --------------------------------------------------------------------------
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m, cmd, took := m.musicUpdate(msg); took {
+		return m, cmd
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -1479,6 +1488,9 @@ func (m model) typing(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // boardKey handles a key on the table.
 func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 	page := m.tableHeight()
+	if m, cmd, took := m.musicKey(key); took {
+		return m, cmd
+	}
 	switch key {
 	case "Q":
 		return m, tea.Quit
@@ -1764,7 +1776,7 @@ func (m model) frame(title []cell, table []string, bottom []cell) string {
 		}
 		lines = append(lines, cut.Render(style.Render(" "+m.notice)))
 	}
-	lines = append(lines, cut.Render(" "+render(bottom)))
+	lines = append(lines, cut.Render(m.withMusic(" "+render(bottom))))
 	return strings.Join(lines, "\n")
 }
 
@@ -1836,7 +1848,7 @@ func (m model) centered(content string) string {
 // configured profiles that "New task" offers.
 // The columns of the board are read from, and saved to, columnsPath. With mouse the board takes the
 // mouse: a click on a task id in the detail of a task opens that task.
-func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath, welcomePath string, mouse bool) error {
+func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath, welcomePath string, mouse, music bool) error {
 	if err := setTheme(theme); err != nil {
 		return err
 	}
@@ -1853,6 +1865,9 @@ func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath
 
 	m := newModel(c)
 	m.workdir, m.profiles, m.mouseOn = workdir, profiles, mouse
+	if music {
+		m.player = spotifyPlayer()
+	}
 	m.layout, m.layoutPath = readLayout(columnsPath), columnsPath
 	// A reload after an update hands over the view of the board it replaces. It is for this board
 	// only, not for the sessions it opens.

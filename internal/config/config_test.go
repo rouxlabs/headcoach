@@ -80,6 +80,7 @@ repo_roots = ["~/code", "/srv/repos"]
 tmux_session = "main"
 private_tmux = false
 mouse = true
+spotify = true
 [profiles]
 team = "claude-team"
 personal = "claude-personal --verbose"
@@ -100,6 +101,9 @@ personal = "claude-personal --verbose"
 	}
 	if cfg.TmuxSession != "main" || cfg.PrivateTmux || cfg.TmuxSocket() != "" {
 		t.Errorf("tmux = %q %v %q", cfg.TmuxSession, cfg.PrivateTmux, cfg.TmuxSocket())
+	}
+	if !cfg.Spotify {
+		t.Error("spotify = true was not read")
 	}
 	if !cfg.Mouse {
 		t.Error("mouse = true was not read")

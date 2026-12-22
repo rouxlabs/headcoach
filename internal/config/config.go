@@ -51,6 +51,8 @@ type Config struct {
 	DoneHideAfter time.Duration
 	// Mouse lets the terminal board take the mouse: a click on a task id in a task's detail opens it.
 	Mouse bool
+	// Spotify shows the track Spotify plays on the terminal board, and lets < = > steer it.
+	Spotify bool
 }
 
 func xdg(env, fallback string) string {
@@ -120,6 +122,7 @@ type file struct {
 	Workdir        *string           `toml:"workdir"`
 	DoneHideAfter  any               `toml:"done_hide_after"`
 	Mouse          *bool             `toml:"mouse"`
+	Spotify        *bool             `toml:"spotify"`
 }
 
 // Load reads the config file at path, or at Path() when path is empty. A missing file is not an error.
@@ -170,6 +173,7 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 		set(&cfg.Mouse, raw.Mouse)
+		set(&cfg.Spotify, raw.Spotify)
 	}
 	if theme := os.Getenv("HC_THEME"); theme != "" {
 		cfg.Theme = theme

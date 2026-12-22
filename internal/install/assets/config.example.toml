@@ -55,6 +55,10 @@ theme = "terminal"
 # Without it, tab picks the task ids in turn and enter opens one.
 mouse = false
 
+# The bottom line of the terminal board shows the track Spotify plays, and < = > skip back, play or
+# pause, and skip on. macOS asks once to let your terminal control Spotify; Linux needs playerctl.
+spotify = false
+
 # Profile name = command that launches Claude Code for it.
 # A session whose CLAUDE_CONFIG_DIR ends with the profile name is filed under that profile.
 # With several accounts, name one profile per CLAUDE_CONFIG_DIR, for example:

@@ -4,6 +4,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- `spotify = true` in the config shows the track Spotify plays at the bottom right of the terminal board, with a small equalizer that moves while it plays, and `<`, `=` and `>` go to the previous track, play or pause, and go to the next, without leaving the terminal
+
 ## [1.5.0] - 2026-12-19
 
 Talk to your board: mark one task as the master with `hc master <task>`, then `hc talk` speaks to it and prints its answer, from a phone or a push-to-talk key too. The web board answers a session's questions with buttons, turns links into links and folds Parked and Done; tasks take the names Claude Code gives them, Done empties itself after 12 hours, and the terminal board opens the tasks a task names. This release also closes the gaps a security read of the code found: run `hc update` and nothing else is needed.
