@@ -53,6 +53,8 @@ type Config struct {
 	Mouse bool
 	// Tracked are the profiles whose tasks should say what drives them: one without shows untracked.
 	Tracked []string
+	// Spotify shows the track Spotify plays on the terminal board, and lets < = > steer it.
+	Spotify bool
 }
 
 func xdg(env, fallback string) string {
@@ -123,6 +125,7 @@ type file struct {
 	DoneHideAfter  any               `toml:"done_hide_after"`
 	Mouse          *bool             `toml:"mouse"`
 	Tracked        []string          `toml:"tracked"`
+	Spotify        *bool             `toml:"spotify"`
 }
 
 // Load reads the config file at path, or at Path() when path is empty. A missing file is not an error.
@@ -174,6 +177,7 @@ func Load(path string) (*Config, error) {
 		}
 		set(&cfg.Mouse, raw.Mouse)
 		cfg.Tracked = raw.Tracked
+		set(&cfg.Spotify, raw.Spotify)
 	}
 	if theme := os.Getenv("HC_THEME"); theme != "" {
 		cfg.Theme = theme
