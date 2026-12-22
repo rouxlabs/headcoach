@@ -44,6 +44,7 @@ type (
 // own, and a virtual terminal keeps its screen.
 type embedded struct {
 	taskID string
+	plugin string    // the plugin whose command runs here, empty for a session
 	cmd    *exec.Cmd // nil in tests
 	tty    *os.File  // the pty of cmd, nil in tests
 	in     io.Writer // where the keys go: the pty
@@ -54,6 +55,9 @@ type embedded struct {
 	dirty  chan struct{} // the screen changed since the last frame
 	done   chan struct{} // the attach command left
 	hungUp atomic.Bool
+	// waiting is whether a next is on its way: one at a time. Only Update touches it.
+	waiting bool
+	err     error // how the command ended, set before done closes
 }
 
 // startEmbed runs argv in a pty of cols by rows, and keeps its screen.
@@ -104,8 +108,9 @@ func newEmbedded(taskID string, out io.Reader, in io.Writer, cols, rows int) *em
 
 // blankEmbedded is an embedded session that reads nothing yet.
 func blankEmbedded(taskID string, in io.Writer, cols, rows int) *embedded {
-	return &embedded{taskID: taskID, in: in, emu: vt.NewEmulator(cols, rows),
+	s := &embedded{taskID: taskID, in: in, emu: vt.NewEmulator(cols, rows),
 		dirty: make(chan struct{}, 1), done: make(chan struct{})}
+	return s
 }
 
 // run draws what out prints, and sends what the terminal answers, and the keys, to the program.
@@ -132,7 +137,7 @@ func (s *embedded) run(out io.Reader) {
 			}
 		}
 		if s.cmd != nil {
-			_ = s.cmd.Wait()
+			s.err = s.cmd.Wait()
 		}
 		if s.tty != nil {
 			s.mu.Lock()
@@ -155,6 +160,25 @@ func (s *embedded) next() tea.Cmd {
 	}
 }
 
+// await asks for the next frame, unless that is asked for already.
+func (s *embedded) await() tea.Cmd {
+	if s.waiting {
+		return nil
+	}
+	s.waiting = true
+	return s.next()
+}
+
+// gone is whether the command has left.
+func (s *embedded) gone() bool {
+	select {
+	case <-s.done:
+		return true
+	default:
+		return false
+	}
+}
+
 // resize gives the session a screen of cols by rows.
 func (s *embedded) resize(cols, rows int) {
 	cols, rows = max(1, cols), max(1, rows)
@@ -170,11 +194,29 @@ func (s *embedded) resize(cols, rows int) {
 	}
 }
 
-// hangUp leaves the session: the attach command is hung up, the agent runs on.
+// hangUpWait is how long a command has to leave after the hang-up, before it is killed. Tests
+// shorten it.
+var hangUpWait = 2 * time.Second
+
+// hangUp leaves what the frame shows: the command is hung up, with what it started, and killed when
+// it ignores that. Of a session that is the attach command only, the agent runs on.
 func (s *embedded) hangUp() {
 	s.hungUp.Store(true)
-	if s.cmd != nil && s.cmd.Process != nil {
-		_ = s.cmd.Process.Signal(syscall.SIGHUP)
+	select {
+	case <-s.done: // it left already: its process id may be another's by now
+	default:
+		if s.cmd != nil && s.cmd.Process != nil {
+			// The pty made the command the leader of a process group of its own.
+			pid, wait := s.cmd.Process.Pid, hangUpWait
+			_ = syscall.Kill(-pid, syscall.SIGHUP)
+			go func() {
+				select {
+				case <-s.done:
+				case <-time.After(wait):
+					_ = syscall.Kill(-pid, syscall.SIGKILL)
+				}
+			}()
+		}
 	}
 	_ = s.emu.Close()
 }
@@ -302,9 +344,20 @@ func (m model) frameSize() (cols, rows int) {
 // frameTop is the row of the frame's top border: a blank line under the header gives it air.
 const frameTop = headerHeight + 1
 
-// embedSize is the screen an embedded session gets: the frame, and the rows of its footer.
+// inFrame is the cell of the frame drawn at this cell of the screen, if it is inside the frame.
+func (m model) inFrame(x, y int) (int, int, bool) {
+	cols, rows := m.frameSize()
+	x, y = x-1, y-frameTop-1
+	return x, y, x >= 0 && x < cols && y >= 0 && y < rows
+}
+
+// embedSize is the screen an embedded session gets: the frame, and the rows of its footer. A
+// plugin gets the frame only: it has no footer to move to the borders.
 func (m model) embedSize() (cols, rows int) {
 	cols, rows = m.frameSize()
+	if m.session != nil && m.session.plugin != "" {
+		return cols, rows
+	}
 	return cols, rows + footRows
 }
 
@@ -361,23 +414,40 @@ func isRule(line string) bool {
 func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 	switch msg := msg.(type) {
 	case embedMsg:
-		if m.session != nil {
+		var left tea.Cmd
+		switch {
+		case m.pluginTab != "":
+			left = m.leavePlugin()
+		case m.session != nil:
 			m.session.hangUp()
+			m.session = nil // the size is that of a session, whatever showed before
 		}
 		cols, rows := m.embedSize()
 		s, err := startEmbed(msg.taskID, msg.argv, msg.env, msg.dir, cols, rows)
 		if err != nil {
 			m.say("The session could not be entered: "+err.Error(), true)
-			return m, nil, true
+			return m, left, true
 		}
 		m.session, m.view = s, viewEmbed
-		return m, s.next(), true
+		return m, tea.Batch(left, s.await()), true
 	case embedFrameMsg:
+		msg.s.waiting = false
 		if msg.s != m.session {
-			return m, nil, true // a session already left
+			return m, nil, true // a session already left, or a plugin in the background
 		}
-		return m, msg.s.next(), true
+		return m, msg.s.await(), true
 	case embedEndMsg:
+		if s := msg.s; s.plugin != "" {
+			if m.running[s.plugin] != s {
+				return m, nil, true // dropped already, at a visit of its tab
+			}
+			m.dropPlugin(s)
+			if s != m.session {
+				return m, nil, true
+			}
+			cmd := m.leavePlugin()
+			return m, tea.Batch(cmd, m.poll()), true
+		}
 		if msg.s != m.session {
 			return m, nil, true
 		}
@@ -387,6 +457,10 @@ func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 			return m, nil, false
 		}
 		if !m.session.key(msg) {
+			if m.session.plugin != "" {
+				m.view = viewBoard // the keys are the board's again, the command runs on
+				return m, nil, true
+			}
 			m.session.hangUp()
 			return m.leaveEmbed(), m.poll(), true
 		}
@@ -395,10 +469,9 @@ func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 		if m.session == nil || m.view != viewEmbed {
 			return m, nil, false
 		}
-		cols, rows := m.frameSize()
-		x, y := msg.X-1, msg.Y-frameTop-1
-		if x >= 0 && x < cols && y >= 0 && y < rows {
-			_, _, top := split(m.session.lines(), rows, true)
+		if x, y, inside := m.inFrame(msg.X, msg.Y); inside {
+			_, rows := m.frameSize()
+			_, _, top := split(m.session.lines(), rows, m.session.plugin == "")
 			if y+top >= 0 {
 				m.session.mouse(msg, x, y+top)
 			}
@@ -467,8 +540,7 @@ var leading = regexp.MustCompile(`^((?:\x1b\[[0-9;:]*m)*) +`)
 
 // sessionBox draws the session inside a border: its name and the first line of its footer, the
 // status line of Claude Code, in the top border; the second, its mode line, in the bottom one.
-func sessionBox(title []cell, footer, lines []string, width int) []string {
-	frame := stateStyles["running"]
+func sessionBox(frame lipgloss.Style, title []cell, footer, lines []string, width int) []string {
 	inner := max(10, width-2)
 	// a line of the session in a border, cut to room, with its styles closed before the border goes on
 	inset := func(text string, room int) (string, int) {
@@ -504,18 +576,35 @@ func sessionBox(title []cell, footer, lines []string, width int) []string {
 	return append(out, foot+frame.Render(strings.Repeat("─", max(0, inner-used))+"┘"))
 }
 
-// embedView draws the header, the session in the board's frame, and the bottom line.
+// embedView draws the header, the session or the plugin in the board's frame, and the bottom line.
+// A plugin keeps the tabs of the board between the header and the frame; its border is dim while it
+// is only watched.
 func (m model) embedView() string {
 	_, rows := m.frameSize()
-	screen, footer, _ := split(m.session.lines(), rows, true)
-	name := m.session.taskID
-	if t := m.taskByID(name); t != nil {
-		name = t.Short
+	plugin := m.session.plugin
+	screen, footer, _ := split(m.session.lines(), rows, plugin == "")
+	var lines []string
+	var title []cell
+	key := stateStyles["running"]
+	border := key
+	bottom := []cell{c("<ctrl-]>", key), c(" back to the board", dim)}
+	if plugin != "" {
+		bottom = []cell{c("<ctrl-]>", key), c(" board keys", dim)}
+		if m.view != viewEmbed {
+			border = dim
+			bottom = []cell{c("<a>", key), c(" enter  ", dim), c("<[ ]>", key), c(" tabs", dim)}
+		}
+		title = []cell{c(plugin, stateStyles["parked"].Bold(true))}
+		lines = append(m.header(), plain.MaxWidth(m.width).Render(render(m.tabCells())))
+	} else {
+		name := m.session.taskID
+		if t := m.taskByID(name); t != nil {
+			name = t.Short
+		}
+		title = []cell{c("session", stateStyles["parked"].Bold(true)), c("(", plain), c(name, stateStyles["review"]), c(")", plain)}
+		lines = append(m.headerWith(m.sessionFacts()), "")
 	}
-	title := []cell{c("session", stateStyles["parked"].Bold(true)), c("(", plain), c(name, stateStyles["review"]), c(")", plain)}
-	lines := append(m.headerWith(m.sessionFacts()), "")
-	lines = append(lines, sessionBox(title, footer, screen, m.width)...)
-	bottom := []cell{c("<ctrl-]>", stateStyles["running"]), c(" back to the board", dim)}
+	lines = append(lines, sessionBox(border, title, footer, screen, m.width)...)
 	lines = append(lines, plain.MaxWidth(m.width).Render(m.withMusic(" "+render(bottom))))
 	return strings.Join(lines, "\n")
 }

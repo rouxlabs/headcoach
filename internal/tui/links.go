@@ -246,6 +246,9 @@ func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				m, cmd, _ := m.musicKey(key)
 				return m, cmd
 			}
+			if _, _, inside := m.inFrame(msg.X, msg.Y); inside && m.mouseOn && m.watching() {
+				m.view = viewEmbed // like a: the click goes in, the next ones are the command's
+			}
 		}
 		return m, nil
 	}

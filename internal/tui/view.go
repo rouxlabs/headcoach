@@ -75,7 +75,11 @@ v               select: space ticks the task under the cursor, then x deletes, m
 /               fuzzy filter by title, repo or task id, the cursor on the best fit: "hcfz" finds
                 "headcoach fuzzy"; the arrows move the cursor as you type, escape clears
 [ / ]           previous or next tab, with two profiles or more in the config: All, then one per
-                profile, each with the tasks above and below its own
+                profile, each with the tasks above and below its own; then one tab per [[plugins]]
+                of the config, whose command draws live in the board's frame: a or enter goes
+                in, and every key then goes to it until ctrl-] gives the keys back to the board;
+                the command starts at the first visit, runs on when the tab is left, starts
+                again when it has left by itself, and ends with the board
 :               command line: update, restart, columns, help, q
 u               update: install the latest release, after its notes and a yes; the board reloads itself
 o               order: by state, by idle time, by cost, by tokens used, by context size
@@ -122,6 +126,13 @@ type hint struct{ key, does string }
 // embedHintKeys are the keys of the header while a session is shown in the frame: every other key
 // goes to the session.
 var embedHintKeys = [][]hint{{{"ctrl-]", " back to the board"}}} // the key fills its 8 cells: the space parts them
+
+// watchHintKeys are the keys of the header on the tab of a plugin being watched, and enteredHintKeys
+// once it is entered.
+var (
+	watchHintKeys   = [][]hint{{{"a", "enter"}, {"[ ]", "tabs"}, {"?", "help"}, {"Q", "quit"}}}
+	enteredHintKeys = [][]hint{{{"ctrl-]", " board keys"}}}
+)
 
 // hintKeys are the keys shown in the header, k9s style, in columns. The full list is behind ?.
 var hintKeys = [][]hint{
@@ -564,8 +575,12 @@ func (m model) headerWith(extra []string) []string {
 		hints = reviewHintKeys
 	case m.view == viewColumns:
 		hints = columnsHintKeys
+	case m.view == viewEmbed && m.pluginTab != "":
+		hints = enteredHintKeys
 	case m.view == viewEmbed:
 		hints = embedHintKeys
+	case m.view == viewBoard && m.pluginTab != "":
+		hints = watchHintKeys
 	}
 	// One account gets a panel like Claude Code's /status right of the hints, when it has the room;
 	// the 5h and 7d rows of the left column then give way to it.

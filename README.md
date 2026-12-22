@@ -99,7 +99,7 @@ Then:
 | `m` | move to another state |
 | `o` | order by state, idle time, cost, tokens or context |
 | `P` | pin to the top, in any order, with its sub-agents and the tasks it drives, its title marked ▲; a second pin goes under the first, and a task under a parent goes first among its parent's tasks; `P` again unpins; a pin stays until you take it off, in Done too |
-| `[` `]` | previous or next tab: `All`, then one per profile, see [Profile tabs](#profile-tabs) |
+| `[` `]` | previous or next tab: `All`, then one per profile, see [Profile tabs](#profile-tabs), then one per `[[plugins]]` entry, see [Configuration](#configuration) |
 | `/` | fuzzy filter by title, repo or task id: `hcfz` finds "headcoach fuzzy", the cursor goes to the best fit, the arrows move it as you type |
 | `:` | command line: `update` installs the latest release, `restart` restarts the daemon, `columns` opens the columns, `help`, `q` |
 | `u` | update: install the latest release, after its notes and a yes |
@@ -415,6 +415,7 @@ Then:
 - `mouse = true` lets a click on a task id in an open session open that task; the board then takes the mouse, so Option-drag on macOS or Shift-drag elsewhere selects text
 - `spotify = true` shows the track Spotify plays at the bottom right of the board, with an equalizer that moves while it plays: `<` goes to the previous track, `=` plays or pauses, `>` goes to the next; macOS asks once to let your terminal control Spotify, Linux needs `playerctl`; with `mouse = true`, the buttons `◀◀ ▮▮ ▶▶` at the end of the line take a click
 - `embed = true` shows the session `a` enters inside the terminal board's frame, with the header and the bottom line still in sight, instead of handing it the whole terminal; the header shows the session's task, profile, user@host, repo, branch and folder in place of the board's keys, Claude Code's status line moves to the frame's top border and its mode line to the bottom one, so the frame ends on the input box; `Ctrl-]` comes back; with `mouse = true`, a click inside the frame goes to the session, the rest to the board; a session of neither tmux nor Herdr still takes the whole terminal
+- a `[[plugins]]` entry, a `name` and a `command` such as `name = "Watch"` and `command = "mytool"`, adds a tab to the terminal board, after the profiles; on it the command runs and draws live inside the board's frame, in one of two modes: watched, the board has the keys, `[` and `]` switch tabs; `a` or `enter`, or a click in the frame with `mouse = true`, enters it, every key then goes to the command, and `Ctrl-]` gives the keys back to the board; the command starts at the first visit of its tab, runs on when the tab is left, starts again when it has left by itself, and ends with the board; `embed` is not needed
 - a `--dir` folder that does not exist yet is created after a y/n prompt
 
 ## Uninstall

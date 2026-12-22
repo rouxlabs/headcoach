@@ -18,6 +18,12 @@ type Profile struct {
 	Command string
 }
 
+// Plugin is a tab of the terminal board that runs a command in the board's frame.
+type Plugin struct {
+	Name    string `toml:"name"`
+	Command string `toml:"command"`
+}
+
 // Config holds every setting, with its default when the file does not set it.
 type Config struct {
 	Host string
@@ -26,6 +32,8 @@ type Config struct {
 	DB string
 	// Profiles are kept in the order of the file: the first one is the fallback.
 	Profiles []Profile
+	// Plugins are kept in the order of the file, the order of their tabs.
+	Plugins []Plugin
 	// RepoRoots are scanned for git repositories offered in "New task".
 	RepoRoots []string
 	// PrivateTmux runs the sessions the board starts in a tmux server of its own.
@@ -114,6 +122,7 @@ type file struct {
 	Port           any               `toml:"port"`
 	DB             *string           `toml:"db"`
 	Profiles       map[string]string `toml:"profiles"`
+	Plugins        []Plugin          `toml:"plugins"`
 	RepoRoots      []string          `toml:"repo_roots"`
 	PrivateTmux    *bool             `toml:"private_tmux"`
 	TmuxSession    *string           `toml:"tmux_session"`
@@ -159,6 +168,10 @@ func Load(path string) (*Config, error) {
 				}
 			}
 		}
+		cfg.Plugins = raw.Plugins
+		if err := cfg.checkPlugins(); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
 		for _, root := range raw.RepoRoots {
 			cfg.RepoRoots = append(cfg.RepoRoots, ExpandUser(root))
 		}
@@ -197,6 +210,25 @@ func Load(path string) (*Config, error) {
 		cfg.DB = ExpandUser(db)
 	}
 	return cfg, nil
+}
+
+// checkPlugins refuses a plugin that cannot run, or whose tab would read as another one.
+func (c *Config) checkPlugins() error {
+	seen := map[string]bool{}
+	for _, p := range c.Plugins {
+		switch {
+		case strings.TrimSpace(p.Name) == "":
+			return fmt.Errorf("a plugin needs a name")
+		case strings.TrimSpace(p.Command) == "":
+			return fmt.Errorf("plugin %q needs a command", p.Name)
+		case seen[p.Name]:
+			return fmt.Errorf("two plugins are named %q", p.Name)
+		case p.Name == "All" || c.HasProfile(p.Name):
+			return fmt.Errorf("plugin %q has the name of another tab", p.Name)
+		}
+		seen[p.Name] = true
+	}
+	return nil
 }
 
 // number reads a key that may be written as a number or as a quoted number.

@@ -77,3 +77,14 @@ embed = false
 #   team = "CLAUDE_CONFIG_DIR=~/.claude-team claude"
 [profiles]
 default = "claude"
+
+# A plugin is a tab of the terminal board that runs a command in the board's frame, after the tabs of
+# the profiles: the tab draws the command live while [ and ] still switch tabs, a or enter goes in,
+# every key then goes to the command, and Ctrl-] gives the keys back to the board. The command starts
+# at the first visit of its tab, runs on when the tab is left, starts again when it has left by
+# itself, and ends with the board. Each needs a name, unlike the other tabs', and a command, which
+# /bin/sh runs.
+# Keep these tables at the end of the file: a key written under one belongs to it.
+# [[plugins]]
+# name = "Watch"
+# command = "mytool"
