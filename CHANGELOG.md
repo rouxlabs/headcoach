@@ -4,6 +4,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-22
+
+See only one profile's tasks: the board gets a tab per profile, `[` and `]` on the terminal board or a click on the web board. A task can say what drives it, a merge request, a todo, an open question or the tasks it leads, and `tracked` marks the ones that say nothing. With `spotify = true` the terminal board shows the track Spotify plays and steers it with `<`, `=` and `>`, or a click on its buttons with `mouse = true`.
+
 ### Added
 
 - a task can say what drives it: a merge request (`mr`), a todo (`todo`), an open question (`guide`) or the tasks it leads (`lead`), with a link to it; set it with `hc new --kind todo --ref <link>` or `hc kind <task> mr <link>`, see it in the KIND column of the terminal board, shown by default once `tracked` is set and from `C` otherwise, and as a badge on the web board, and add `tracked = ["work"]` to the config to have the tasks of that profile that say nothing marked `untracked`
@@ -153,7 +157,8 @@ The first public release of headcoach. `hc` puts every Claude Code session on on
 - `hc update`, or `u` on the board, installs the latest release, checked against its `SHA256SUMS`
 - four themes: `terminal`, `bright`, `nord` and `k9s`
 
-[Unreleased]: https://github.com/rouxlabs/headcoach/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/rouxlabs/headcoach/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/rouxlabs/headcoach/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/rouxlabs/headcoach/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/rouxlabs/headcoach/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/rouxlabs/headcoach/compare/v1.2.0...v1.3.0
