@@ -395,3 +395,50 @@ func TestPluginOneProfileSavedTab(t *testing.T) {
 		t.Errorf("tab %q, bar %q", m.tab, text(m.tabCells()))
 	}
 }
+
+// A plugin has the focus only once entered: one that asks for the changes while watched is told at
+// once that it does not.
+func TestPluginFocus(t *testing.T) {
+	m, s, f := plugin(t)
+	m = send(t, m, tea.WindowSizeMsg{Width: 140, Height: 24})
+	f.print(t, s, "\x1b[?1004h")
+	f.typed(t, "\x1b[O")
+	m, _ = press(t, m, "a")
+	f.typed(t, "\x1b[I")
+	m = send(t, m, tea.KeyMsg{Type: tea.KeyCtrlCloseBracket})
+	f.typed(t, "\x1b[O")
+	m = send(t, m, tea.BlurMsg{}, tea.FocusMsg{}, tea.BlurMsg{})
+	m, _ = press(t, m, "a") // entered while the terminal is blurred: still no focus, nothing to say
+	m = send(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	f.typed(t, "x")
+	send(t, m, tea.FocusMsg{})
+	f.typed(t, "\x1b[I")
+}
+
+// A plugin whose tab is left while entered is told once that it lost the focus. It comes back
+// watched, and gets the focus at a.
+func TestPluginFocusOnLeaving(t *testing.T) {
+	m, s, f := plugin(t)
+	m = send(t, m, tea.WindowSizeMsg{Width: 140, Height: 24})
+	f.print(t, s, "\x1b[?1004h")
+	f.typed(t, "\x1b[O")
+	m, _ = press(t, m, "a")
+	f.typed(t, "\x1b[I")
+	m.moveTab(1) // entered, only a click leaves the tab: it moves like this
+	f.typed(t, "\x1b[O")
+	m, _ = press(t, m, "[")
+	if m.session != s || !m.watching() {
+		t.Fatalf("[ did not come back: view %d, plugin %q", m.view, m.pluginTab)
+	}
+	m, _ = press(t, m, "a")
+	f.typed(t, "\x1b[I") // nothing was sent on the way back, or this would read it first
+}
+
+// A session that asks for the changes while it has the focus is told nothing.
+func TestEmbedFocusAsked(t *testing.T) {
+	m, s, f := embeddedModel(t, 80, 24)
+	m = send(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	f.print(t, s, "\x1b[?1004h")
+	send(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	f.typed(t, "x")
+}

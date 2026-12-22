@@ -136,6 +136,24 @@ func TestEmbedForwardsKeys(t *testing.T) {
 	f.typed(t, "")
 }
 
+// The focus of the terminal reaches a program that asked for it, and only then.
+func TestEmbedFocus(t *testing.T) {
+	m, s, f := embeddedModel(t, 80, 24)
+	m = send(t, m, tea.BlurMsg{}, tea.FocusMsg{}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	f.typed(t, "a")
+	f.print(t, s, "\x1b[?1004h")
+	m = send(t, m, tea.BlurMsg{})
+	f.typed(t, "\x1b[O")
+	m = send(t, m, tea.FocusMsg{})
+	f.typed(t, "\x1b[I")
+	// The board keeps track with no frame too: what shows while the terminal is blurred hears it.
+	m.session, m.view = nil, viewBoard
+	m = send(t, m, tea.BlurMsg{})
+	m.session, m.view = s, viewEmbed
+	send(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	f.typed(t, "\x1b[O")
+}
+
 // A new size of the terminal gives the session the new inside of the frame.
 func TestEmbedResize(t *testing.T) {
 	m, s, _ := embeddedModel(t, 80, 24)

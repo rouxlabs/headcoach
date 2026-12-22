@@ -17,6 +17,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
 
 	"github.com/rouxlabs/headcoach/internal/tmux"
@@ -49,8 +50,9 @@ type embedded struct {
 	tty    *os.File  // the pty of cmd, nil in tests
 	in     io.Writer // where the keys go: the pty
 
-	mu  sync.Mutex
-	emu *vt.Emulator
+	mu      sync.Mutex
+	emu     *vt.Emulator
+	blurred bool // the program does not have the focus, under mu
 
 	dirty  chan struct{} // the screen changed since the last frame
 	done   chan struct{} // the attach command left
@@ -110,6 +112,13 @@ func newEmbedded(taskID string, out io.Reader, in io.Writer, cols, rows int) *em
 func blankEmbedded(taskID string, in io.Writer, cols, rows int) *embedded {
 	s := &embedded{taskID: taskID, in: in, emu: vt.NewEmulator(cols, rows),
 		dirty: make(chan struct{}, 1), done: make(chan struct{})}
+	// A program takes it that it has the focus until told otherwise: one that asks for the changes
+	// while it does not have it is told at once. The callback runs under mu, within a Write.
+	s.emu.SetCallbacks(vt.Callbacks{EnableMode: func(mode ansi.Mode) {
+		if mode == ansi.ModeFocusEvent && s.blurred {
+			s.emu.Blur()
+		}
+	}})
 	return s
 }
 
@@ -219,6 +228,30 @@ func (s *embedded) hangUp() {
 		}
 	}
 	_ = s.emu.Close()
+}
+
+// focus tells the program that it got the focus, or lost it, once for each change. The virtual
+// terminal drops it when the program did not ask.
+func (s *embedded) focus(has bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.blurred != has {
+		return
+	}
+	s.blurred = !has
+	if has {
+		s.emu.Focus()
+	} else {
+		s.emu.Blur()
+	}
+}
+
+// syncFocus gives what the frame shows the focus, or takes it: a session has it when the terminal
+// has it, a plugin only once it is entered too.
+func (m model) syncFocus() {
+	if m.session != nil {
+		m.session.focus(!m.blurred && (m.session.plugin == "" || m.view == viewEmbed))
+	}
 }
 
 // lines is the screen of the session, one string per row, the cursor drawn in reverse where it shows.
@@ -478,6 +511,9 @@ func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 			return m, nil, true
 		}
 		return m, nil, false // the rest of the screen is the board's: the buttons of the player
+	case tea.FocusMsg, tea.BlurMsg:
+		_, m.blurred = msg.(tea.BlurMsg)
+		return m, nil, true
 	}
 	return m, nil, false
 }

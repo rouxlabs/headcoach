@@ -249,6 +249,7 @@ type model struct {
 	// embed draws an attached session inside the board's frame instead of handing it the terminal.
 	embed   bool
 	session *embedded // the session drawn in the frame, while view is viewEmbed
+	blurred bool      // the terminal does not have the focus
 	asked   int       // counts the questions, so that a late answer to an abandoned one is dropped
 }
 
@@ -1025,6 +1026,12 @@ func (m *model) welcome(path string, show bool) {
 // --- update --------------------------------------------------------------------------
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	next.(model).syncFocus() // whatever changed what the frame shows, or who has its keys
+	return next, cmd
+}
+
+func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m, cmd, took := m.musicUpdate(msg); took {
 		return m, cmd
 	}
@@ -2049,7 +2056,7 @@ func Run(c *client.Client, theme, workdir string, profiles []string, plugins []c
 	os.Unsetenv(stateEnv)
 	// A board reloaded after an update was in use already: it is past its welcome.
 	m.welcome(welcomePath, saved == "")
-	program := tea.NewProgram(m, tea.WithAltScreen(), tea.WithoutSignalHandler())
+	program := tea.NewProgram(m, tea.WithAltScreen(), tea.WithoutSignalHandler(), tea.WithReportFocus())
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(stop)

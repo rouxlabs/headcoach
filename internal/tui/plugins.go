@@ -21,8 +21,9 @@ func (m model) pluginIndex(name string) int {
 func (m model) watching() bool { return m.view == viewBoard && m.pluginTab != "" }
 
 // leavePlugin takes the plugin whose tab the board is on out of the frame, and puts the board on its
-// task tab. Its command runs on.
+// task tab. Its command runs on, and is told it lost the focus when it had it.
 func (m *model) leavePlugin() tea.Cmd {
+	m.session.focus(false) // syncFocus sees only what the frame shows
 	m.session, m.pluginTab = nil, ""
 	if m.view == viewEmbed {
 		m.view = viewBoard
