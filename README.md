@@ -81,7 +81,7 @@ Then:
 |---|---|
 | `j` `k`, arrows | move the cursor; `g` `G` go to the top or the bottom, `pgup` `pgdn` move a page |
 | `a` | enter the session, `Ctrl-]` comes back; on a sub-agent, its main session |
-| `tab` | recent tasks: the last 10 you entered, the latest first; `tab` moves, `enter`, `a` or the number enters one, see [Recent tasks](#recent-tasks) |
+| `tab` | recent tasks, in a box over the board: the last 10 you entered, the latest first; `tab` moves, `enter`, `a` or the number enters one, see [Recent tasks](#recent-tasks) |
 | `enter` | open the session: details, history, log |
 | `tab` | in an open session, pick in turn the ids of the tasks it names, such as those a coordinator created, Done ones too: `enter` opens the one picked, `shift+tab` goes back, `esc` stops; with `mouse = true`, a click opens one |
 | `q` | ask about the session without touching it |

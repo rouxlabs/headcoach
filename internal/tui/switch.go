@@ -7,6 +7,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rouxlabs/headcoach/internal/api"
 	"github.com/rouxlabs/headcoach/internal/board"
@@ -115,10 +117,40 @@ func (sw switcher) lines(width, height int, now time.Time) []string {
 }
 
 // switchView is the switcher in a box at the center of the board.
+// switchView draws the switcher in a box over the board, the size of the popup a session opens it in:
+// 80% of the width, 60% of the height.
 func (m model) switchView() string {
-	width := min(100, max(30, m.width-6))
-	lines := m.sw.lines(width, max(3, m.height-8), time.Now())
-	return m.centered(titled("Recent tasks", strings.Join(lines, "\n")+"\n"+dim.Render(switchHelp)))
+	width, height := max(34, m.width*8/10), max(8, m.height*6/10)
+	lines := m.sw.lines(width-4, max(3, height-4), time.Now()) // the border, the padding, the title and the help
+	under := m
+	under.view = viewBoard
+	lines = append(lines, dim.Render(switchHelp))
+	for len(lines) < height-3 { // the box keeps the popup's size, whatever the number of tasks
+		lines = append(lines, "")
+	}
+	return overlay(under.View(), titled("Recent tasks", strings.Join(lines, "\n")), m.width, m.height)
+}
+
+// overlay draws box over the middle of screen, width by height, leaving the rest of it in sight.
+func overlay(screen, box string, width, height int) string {
+	under := strings.Split(screen, "\n")
+	for len(under) < height {
+		under = append(under, "")
+	}
+	over := strings.Split(box, "\n")
+	boxWidth := lipgloss.Width(box)
+	x, y := max(0, (width-boxWidth)/2), max(0, (height-len(over))/2)
+	for i, line := range over {
+		if y+i >= len(under) {
+			break
+		}
+		row := under[y+i]
+		left := ansi.Truncate(row, x, "")
+		left += strings.Repeat(" ", x-lipgloss.Width(left))
+		right := ansi.TruncateLeft(row, x+boxWidth, "")
+		under[y+i] = left + ansi.ResetStyle + line + ansi.ResetStyle + right
+	}
+	return strings.Join(under, "\n")
 }
 
 // --- the switcher on its own, in a tmux popup over a session -----------------------------
