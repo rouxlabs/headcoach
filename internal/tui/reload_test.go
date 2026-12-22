@@ -16,6 +16,7 @@ import (
 func reloaded(t *testing.T, saved string, msgs ...tea.Msg) model {
 	t.Helper()
 	m := newModel(client.New("http://127.0.0.1:1"))
+	m.tracking, m.layout = true, defaultLayout(true) // as Run sets them for the board of loaded
 	m.restoreState(saved)
 	return send(t, m, append([]tea.Msg{tea.WindowSizeMsg{Width: 200, Height: 20}}, msgs...)...)
 }

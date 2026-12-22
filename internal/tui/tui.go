@@ -214,6 +214,7 @@ type model struct {
 	linking     bool   // tab picks a link: linkAt is the one picked
 	linkAt      int
 	mouseOn     bool // the board takes the mouse: a click on a link of the detail opens it
+	tracking    bool // the config tracks a profile: the KIND column shows by default
 
 	sw switcher // the switcher of recent tasks
 
@@ -241,7 +242,7 @@ func newModel(c *client.Client) model {
 	input.Prompt = "> "
 	input.CharLimit = 0
 	return model{client: c, order: "state", input: input, width: 120, height: 30, detail: viewport.New(120, 28),
-		layout: defaultLayout()}
+		layout: defaultLayout(false)}
 }
 
 func (m model) Init() tea.Cmd {
@@ -1909,7 +1910,7 @@ func (m model) centered(content string) string {
 // configured profiles that "New task" offers.
 // The columns of the board are read from, and saved to, columnsPath, and its tab to tabPath. With
 // mouse the board takes the mouse: a click on a task id in the detail of a task opens that task.
-func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath, tabPath, welcomePath string, mouse bool) error {
+func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath, tabPath, welcomePath string, mouse, tracking bool) error {
 	if err := setTheme(theme); err != nil {
 		return err
 	}
@@ -1926,7 +1927,8 @@ func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath
 
 	m := newModel(c)
 	m.workdir, m.profiles, m.mouseOn = workdir, profiles, mouse
-	m.layout, m.layoutPath = readLayout(columnsPath), columnsPath
+	m.tracking = tracking
+	m.layout, m.layoutPath = readLayout(columnsPath, tracking), columnsPath
 	m.tabPath = tabPath
 	m.readTab()
 	// A reload after an update hands over the view of the board it replaces. It is for this board
