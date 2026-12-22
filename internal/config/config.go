@@ -55,6 +55,11 @@ type Config struct {
 	Tracked []string
 	// Spotify shows the track Spotify plays on the terminal board, and lets < = > steer it.
 	Spotify bool
+	// ChatStatus is a shell command the terminal board runs now and then: the first line it prints,
+	// such as "2 mentions", shows at the bottom right. Empty: no chat corner.
+	ChatStatus string
+	// ChatOpen is a shell command the @ key of the terminal board runs in the terminal: a chat client.
+	ChatOpen string
 }
 
 func xdg(env, fallback string) string {
@@ -126,6 +131,8 @@ type file struct {
 	Mouse          *bool             `toml:"mouse"`
 	Tracked        []string          `toml:"tracked"`
 	Spotify        *bool             `toml:"spotify"`
+	ChatStatus     *string           `toml:"chat_status"`
+	ChatOpen       *string           `toml:"chat_open"`
 }
 
 // Load reads the config file at path, or at Path() when path is empty. A missing file is not an error.
@@ -178,6 +185,8 @@ func Load(path string) (*Config, error) {
 		set(&cfg.Mouse, raw.Mouse)
 		cfg.Tracked = raw.Tracked
 		set(&cfg.Spotify, raw.Spotify)
+		set(&cfg.ChatStatus, raw.ChatStatus)
+		set(&cfg.ChatOpen, raw.ChatOpen)
 	}
 	if theme := os.Getenv("HC_THEME"); theme != "" {
 		cfg.Theme = theme

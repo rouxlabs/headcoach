@@ -82,6 +82,8 @@ private_tmux = false
 mouse = true
 tracked = ["team"]
 spotify = true
+chat_status = "chat unread"
+chat_open = "chat tui"
 [profiles]
 team = "claude-team"
 personal = "claude-personal --verbose"
@@ -105,6 +107,9 @@ personal = "claude-personal --verbose"
 	}
 	if !cfg.Spotify {
 		t.Error("spotify = true was not read")
+	}
+	if cfg.ChatStatus != "chat unread" || cfg.ChatOpen != "chat tui" {
+		t.Errorf("chat = %q %q", cfg.ChatStatus, cfg.ChatOpen)
 	}
 	if !cfg.Mouse {
 		t.Error("mouse = true was not read")

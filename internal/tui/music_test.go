@@ -71,15 +71,15 @@ func TestNowPlayingHidden(t *testing.T) {
 	}
 	m.player = nil
 	m.music.track = song
-	if got := m.withMusic(" tokens"); got != " tokens" {
+	if got := m.withCorners(" tokens"); got != " tokens" {
 		t.Errorf("music off, the bottom line is %q", got)
 	}
 }
 
-func TestWithMusicRightAligned(t *testing.T) {
+func TestWithCornersRightAligned(t *testing.T) {
 	m, _ := musicModel(t, song)
 	m.width = 120
-	got := m.withMusic(" tokens in 1k")
+	got := m.withCorners(" tokens in 1k")
 	if w := lipgloss.Width(got); w != m.width-1 {
 		t.Errorf("the bottom line is %d cells wide, want %d", w, m.width-1)
 	}

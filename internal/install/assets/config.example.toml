@@ -66,6 +66,13 @@ mouse = false
 # macOS asks once to let your terminal control Spotify; Linux needs playerctl.
 spotify = false
 
+# A chat corner on the terminal board, for any chat service with a command-line client. The bottom
+# line shows the first line chat_status prints, run every 30 seconds: print "2 mentions", or nothing
+# when nothing waits. @ runs chat_open in the terminal, and the board comes back when it leaves.
+# Keep the server's token out of this file: let the commands read it from the environment or a keychain.
+# chat_status = "mychat unread"
+# chat_open = "mychat tui"
+
 # Profile name = command that launches Claude Code for it.
 # A session whose CLAUDE_CONFIG_DIR ends with the profile name is filed under that profile.
 # With several accounts, name one profile per CLAUDE_CONFIG_DIR, for example:

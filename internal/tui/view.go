@@ -90,6 +90,8 @@ w               coordinator view: the tasks this one drives, or its parent drive
 C               columns: show, hide and reorder the columns of the board, kept after a restart
 < = >           previous track, play or pause, next track of Spotify, with spotify = true in the config;
                 the bottom line shows the track, and with mouse = true its buttons ◀◀ ▮▮ ▶▶ take a click
+@               chat: run chat_open from the config in this terminal, the board comes back when it
+                leaves; the bottom line shows what chat_status prints, such as 2 mentions
 ?               this help
 Q               quit (q or escape closes a view)`
 )

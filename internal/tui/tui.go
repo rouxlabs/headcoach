@@ -237,7 +237,8 @@ type model struct {
 
 	player *player // the music player the bottom line shows and the keys < = > steer; nil when off
 	music  music
-	asked  int // counts the questions, so that a late answer to an abandoned one is dropped
+	chat   chatCorner // the chat corner of the bottom line and the @ key; off when both commands are empty
+	asked  int        // counts the questions, so that a late answer to an abandoned one is dropped
 }
 
 func newModel(c *client.Client) model {
@@ -252,6 +253,9 @@ func (m model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.poll(), tick(), m.takeMouse()}
 	if m.player != nil {
 		cmds = append(cmds, func() tea.Msg { return trackPollMsg{} })
+	}
+	if m.chat.Status != "" {
+		cmds = append(cmds, func() tea.Msg { return chatPollMsg{} })
 	}
 	switch m.view { // a view a reload put back loads at once, not at the next tick
 	case viewDetail:
@@ -955,6 +959,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m, cmd, took := m.musicUpdate(msg); took {
 		return m, cmd
 	}
+	if m, cmd, took := m.chatUpdate(msg); took {
+		return m, cmd
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -1560,6 +1567,9 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 	if m, cmd, took := m.musicKey(key); took {
 		return m, cmd
 	}
+	if m, cmd, took := m.chatKey(key); took {
+		return m, cmd
+	}
 	switch key {
 	case "Q":
 		return m, tea.Quit
@@ -1850,7 +1860,7 @@ func (m model) frame(title []cell, table []string, bottom []cell) string {
 		}
 		lines = append(lines, cut.Render(style.Render(" "+m.notice)))
 	}
-	lines = append(lines, cut.Render(m.withMusic(" "+render(bottom))))
+	lines = append(lines, cut.Render(m.withCorners(" "+render(bottom))))
 	return strings.Join(lines, "\n")
 }
 
@@ -1922,7 +1932,8 @@ func (m model) centered(content string) string {
 // configured profiles that "New task" offers.
 // The columns of the board are read from, and saved to, columnsPath, and its tab to tabPath. With
 // mouse the board takes the mouse: a click on a task id in the detail of a task opens that task.
-func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath, tabPath, welcomePath string, mouse, music, tracking bool) error {
+// chat is the chat corner of the bottom line and the chat client @ opens.
+func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath, tabPath, welcomePath string, mouse, music, tracking bool, chat Chat) error {
 	if err := setTheme(theme); err != nil {
 		return err
 	}
@@ -1942,6 +1953,7 @@ func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath
 	if music {
 		m.player = spotifyPlayer()
 	}
+	m.chat.Chat = chat
 	m.tracking = tracking
 	m.layout, m.layoutPath = readLayout(columnsPath, tracking), columnsPath
 	m.tabPath = tabPath

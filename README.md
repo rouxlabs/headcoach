@@ -109,6 +109,7 @@ Then:
 | `X` | delete from the board in 10 minutes, without a question; `X` again keeps it |
 | `v` | select: `space` ticks tasks, then `x`, `m`, `p` or `h` deletes, moves, parks or hides all of them after one y / n, `esc` leaves |
 | `<` `=` `>` | previous track, play or pause, next track of Spotify, with `spotify = true` in the config; with `mouse = true` too, a click on `◀◀`, `▮▮` or `▶▶` at the end of the bottom line does the same |
+| `@` | chat: run `chat_open` from the config in this terminal, the board comes back when it leaves, see [Configuration](#configuration) |
 | `?` | help |
 | `Q` | quit |
 
@@ -414,6 +415,8 @@ Then:
 - `tracked = ["work"]` shows `untracked` on the tasks of those profiles that do not say what drives them, see [What drives a task](#what-drives-a-task)
 - `mouse = true` lets a click on a task id in an open session open that task; the board then takes the mouse, so Option-drag on macOS or Shift-drag elsewhere selects text
 - `spotify = true` shows the track Spotify plays at the bottom right of the board, with an equalizer that moves while it plays: `<` goes to the previous track, `=` plays or pauses, `>` goes to the next; macOS asks once to let your terminal control Spotify, Linux needs `playerctl`; with `mouse = true`, the buttons `◀◀ ▮▮ ▶▶` at the end of the line take a click
+- `chat_status = "<command>"` shows at the bottom right of the board the first line the command prints, such as `2 mentions`, run every 30 seconds and when you come back from the chat; nothing shows while it prints nothing, `@ ?` once it fails
+- `chat_open = "<command>"` is the chat client `@` runs in the terminal, IRC style or any other; the board knows no chat service, so the commands carry the server and the token, from the environment or a keychain, never from this file
 - a `--dir` folder that does not exist yet is created after a y/n prompt
 
 ## Uninstall

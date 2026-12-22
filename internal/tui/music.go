@@ -274,14 +274,3 @@ func (m model) buttonAt(x, y int) string {
 	}
 	return ""
 }
-
-// withMusic puts the corner on the right of a bottom line, when there is room for it.
-func (m model) withMusic(line string) string {
-	room := m.width - lipgloss.Width(line) - 3
-	corner := m.nowPlaying(room)
-	if corner == nil {
-		return line
-	}
-	right := render(corner)
-	return line + strings.Repeat(" ", max(2, m.width-1-lipgloss.Width(line)-lipgloss.Width(right))) + right
-}

@@ -4,6 +4,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- a chat corner on the terminal board: `chat_status` in the config is a command whose first line, such as `2 mentions`, shows at the bottom right, and `@` runs the chat client `chat_open` in the terminal and brings the board back when it leaves; the board knows no chat service, any one with a command-line client works
+
 ## [1.6.0] - 2026-12-22
 
 See only one profile's tasks: the board gets a tab per profile, `[` and `]` on the terminal board or a click on the web board. A task can say what drives it, a merge request, a todo, an open question or the tasks it leads, and `tracked` marks the ones that say nothing. With `spotify = true` the terminal board shows the track Spotify plays and steers it with `<`, `=` and `>`, or a click on its buttons with `mouse = true`.
