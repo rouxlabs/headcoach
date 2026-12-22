@@ -1,0 +1,521 @@
+package tui
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/user"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	vt "charm.land/cvt"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/creack/pty"
+
+	"github.com/rouxlabs/headcoach/internal/tmux"
+)
+
+// redraw is the shortest time between two frames of an embedded session: output that streams in
+// faster is drawn once per frame, so typing stays smooth.
+const redraw = 16 * time.Millisecond
+
+type (
+	// embedMsg carries the command that attaches to a session, to run inside the board's frame.
+	embedMsg struct {
+		taskID string
+		argv   []string
+		env    []string
+		dir    string
+	}
+	// embedFrameMsg says an embedded session has drawn something since the last frame.
+	embedFrameMsg struct{ s *embedded }
+	// embedEndMsg says the attach command of an embedded session has left.
+	embedEndMsg struct{ s *embedded }
+)
+
+// embedded is a session drawn inside the board's frame: its attach command runs in a terminal of its
+// own, and a virtual terminal keeps its screen.
+type embedded struct {
+	taskID string
+	cmd    *exec.Cmd // nil in tests
+	tty    *os.File  // the pty of cmd, nil in tests
+	in     io.Writer // where the keys go: the pty
+
+	mu  sync.Mutex
+	emu *vt.Emulator
+
+	dirty  chan struct{} // the screen changed since the last frame
+	done   chan struct{} // the attach command left
+	hungUp atomic.Bool
+}
+
+// startEmbed runs argv in a pty of cols by rows, and keeps its screen.
+func startEmbed(taskID string, argv, env []string, dir string, cols, rows int) (*embedded, error) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = embedEnv(env)
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		cmd.Dir = dir
+	}
+	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+	if err != nil {
+		return nil, err
+	}
+	s := blankEmbedded(taskID, tty, cols, rows)
+	s.cmd, s.tty = cmd, tty // before run, whose reader looks at them
+	s.run(tty)
+	return s, nil
+}
+
+// withoutHint drops the way out tmux shows on entry from an attach command: the board's frame says it.
+func withoutHint(command []string) []string {
+	n := len(command)
+	if n < 5 || command[n-5] != ";" || command[n-4] != "display-message" || command[n-1] != tmux.DetachHint {
+		return command
+	}
+	return command[:n-5]
+}
+
+// embedEnv is the environment of an embedded attach: the terminal it runs in is the board's virtual
+// terminal, not the one the board runs in.
+func embedEnv(env []string) []string {
+	var out []string
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "TERM=") && !strings.HasPrefix(kv, "COLORTERM=") && !strings.HasPrefix(kv, "TERM_PROGRAM") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, "TERM=xterm-256color", "COLORTERM=truecolor")
+}
+
+// newEmbedded draws what out prints on a virtual terminal of cols by rows, and sends what the
+// terminal answers, and the keys, to in.
+func newEmbedded(taskID string, out io.Reader, in io.Writer, cols, rows int) *embedded {
+	s := blankEmbedded(taskID, in, cols, rows)
+	s.run(out)
+	return s
+}
+
+// blankEmbedded is an embedded session that reads nothing yet.
+func blankEmbedded(taskID string, in io.Writer, cols, rows int) *embedded {
+	return &embedded{taskID: taskID, in: in, emu: vt.NewEmulator(cols, rows),
+		dirty: make(chan struct{}, 1), done: make(chan struct{})}
+}
+
+// run draws what out prints, and sends what the terminal answers, and the keys, to the program.
+func (s *embedded) run(out io.Reader) {
+	go func() { // the keys, and the answers of the terminal to the program's queries
+		_, _ = io.Copy(s.in, s.emu)
+	}()
+	go func() {
+		defer close(s.done)
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := out.Read(buf)
+			if n > 0 {
+				s.mu.Lock()
+				_, _ = s.emu.Write(buf[:n])
+				s.mu.Unlock()
+				select {
+				case s.dirty <- struct{}{}:
+				default:
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		if s.cmd != nil {
+			_ = s.cmd.Wait()
+		}
+		if s.tty != nil {
+			s.mu.Lock()
+			_ = s.tty.Close()
+			s.mu.Unlock()
+		}
+	}()
+}
+
+// next waits for the next frame to draw, at most one per redraw, or for the end of the session.
+func (s *embedded) next() tea.Cmd {
+	return func() tea.Msg {
+		select {
+		case <-s.dirty:
+		case <-s.done:
+			return embedEndMsg{s}
+		}
+		time.Sleep(redraw) // what streams in meanwhile joins this frame
+		return embedFrameMsg{s}
+	}
+}
+
+// resize gives the session a screen of cols by rows.
+func (s *embedded) resize(cols, rows int) {
+	cols, rows = max(1, cols), max(1, rows)
+	s.mu.Lock()
+	if s.emu.Width() == cols && s.emu.Height() == rows {
+		s.mu.Unlock()
+		return
+	}
+	s.emu.Resize(cols, rows)
+	defer s.mu.Unlock()
+	if s.tty != nil {
+		_ = pty.Setsize(s.tty, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+	}
+}
+
+// hangUp leaves the session: the attach command is hung up, the agent runs on.
+func (s *embedded) hangUp() {
+	s.hungUp.Store(true)
+	if s.cmd != nil && s.cmd.Process != nil {
+		_ = s.cmd.Process.Signal(syscall.SIGHUP)
+	}
+	_ = s.emu.Close()
+}
+
+// lines is the screen of the session, one string per row, the cursor drawn in reverse where it shows.
+func (s *embedded) lines() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pos := s.emu.CursorPosition()
+	var saved *uv.Cell
+	if !s.emu.CursorHidden() {
+		if cell := s.emu.CellAt(pos.X, pos.Y); cell != nil {
+			saved = cell.Clone()
+			shown := cell.Clone()
+			if shown.Content == "" {
+				shown.Content, shown.Width = " ", 1
+			}
+			shown.Style.Attrs |= uv.AttrReverse
+			s.emu.SetCell(pos.X, pos.Y, shown)
+		}
+	}
+	screen := s.emu.Render()
+	if saved != nil {
+		s.emu.SetCell(pos.X, pos.Y, saved)
+	}
+	return strings.Split(screen, "\n")
+}
+
+// key sends a key to the session. It returns false for Ctrl-], the key that leaves it.
+func (s *embedded) key(msg tea.KeyMsg) bool {
+	if msg.Type == tea.KeyCtrlCloseBracket {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if msg.Paste {
+		s.emu.Paste(string(msg.Runes))
+		return true
+	}
+	prefix := ""
+	if msg.Alt {
+		prefix = "\x1b"
+	}
+	switch {
+	case msg.Type == tea.KeyRunes:
+		s.emu.SendText(prefix + string(msg.Runes))
+	case msg.Type == tea.KeySpace:
+		s.emu.SendText(prefix + " ")
+	case msg.Type >= 0 && msg.Type < 0x20 || msg.Type == tea.KeyBackspace:
+		s.emu.SendText(prefix + string(rune(msg.Type)))
+	default:
+		if k, ok := specialKeys[msg.Type]; ok {
+			if msg.Alt {
+				k.Mod |= uv.ModAlt
+			}
+			s.emu.SendKey(k)
+		}
+	}
+	return true
+}
+
+// specialKeys are the keys that send a sequence, which the virtual terminal encodes for the modes
+// the program set, such as the application cursor keys.
+var specialKeys = map[tea.KeyType]uv.KeyPressEvent{
+	tea.KeyUp: {Code: uv.KeyUp}, tea.KeyDown: {Code: uv.KeyDown},
+	tea.KeyRight: {Code: uv.KeyRight}, tea.KeyLeft: {Code: uv.KeyLeft},
+	tea.KeyShiftUp: {Code: uv.KeyUp, Mod: uv.ModShift}, tea.KeyShiftDown: {Code: uv.KeyDown, Mod: uv.ModShift},
+	tea.KeyShiftRight: {Code: uv.KeyRight, Mod: uv.ModShift}, tea.KeyShiftLeft: {Code: uv.KeyLeft, Mod: uv.ModShift},
+	tea.KeyCtrlUp: {Code: uv.KeyUp, Mod: uv.ModCtrl}, tea.KeyCtrlDown: {Code: uv.KeyDown, Mod: uv.ModCtrl},
+	tea.KeyCtrlRight: {Code: uv.KeyRight, Mod: uv.ModCtrl}, tea.KeyCtrlLeft: {Code: uv.KeyLeft, Mod: uv.ModCtrl},
+	tea.KeyCtrlShiftUp: {Code: uv.KeyUp, Mod: uv.ModCtrl | uv.ModShift}, tea.KeyCtrlShiftDown: {Code: uv.KeyDown, Mod: uv.ModCtrl | uv.ModShift},
+	tea.KeyCtrlShiftRight: {Code: uv.KeyRight, Mod: uv.ModCtrl | uv.ModShift}, tea.KeyCtrlShiftLeft: {Code: uv.KeyLeft, Mod: uv.ModCtrl | uv.ModShift},
+	tea.KeyHome: {Code: uv.KeyHome}, tea.KeyEnd: {Code: uv.KeyEnd},
+	tea.KeyShiftHome: {Code: uv.KeyHome, Mod: uv.ModShift}, tea.KeyShiftEnd: {Code: uv.KeyEnd, Mod: uv.ModShift},
+	tea.KeyCtrlHome: {Code: uv.KeyHome, Mod: uv.ModCtrl}, tea.KeyCtrlEnd: {Code: uv.KeyEnd, Mod: uv.ModCtrl},
+	tea.KeyCtrlShiftHome: {Code: uv.KeyHome, Mod: uv.ModCtrl | uv.ModShift}, tea.KeyCtrlShiftEnd: {Code: uv.KeyEnd, Mod: uv.ModCtrl | uv.ModShift},
+	tea.KeyPgUp: {Code: uv.KeyPgUp}, tea.KeyPgDown: {Code: uv.KeyPgDown},
+	tea.KeyCtrlPgUp: {Code: uv.KeyPgUp, Mod: uv.ModCtrl}, tea.KeyCtrlPgDown: {Code: uv.KeyPgDown, Mod: uv.ModCtrl},
+	tea.KeyDelete: {Code: uv.KeyDelete}, tea.KeyInsert: {Code: uv.KeyInsert},
+	tea.KeyShiftTab: {Code: uv.KeyTab, Mod: uv.ModShift},
+	tea.KeyF1:       {Code: uv.KeyF1}, tea.KeyF2: {Code: uv.KeyF2}, tea.KeyF3: {Code: uv.KeyF3}, tea.KeyF4: {Code: uv.KeyF4},
+	tea.KeyF5: {Code: uv.KeyF5}, tea.KeyF6: {Code: uv.KeyF6}, tea.KeyF7: {Code: uv.KeyF7}, tea.KeyF8: {Code: uv.KeyF8},
+	tea.KeyF9: {Code: uv.KeyF9}, tea.KeyF10: {Code: uv.KeyF10}, tea.KeyF11: {Code: uv.KeyF11}, tea.KeyF12: {Code: uv.KeyF12},
+}
+
+// mouse sends a mouse event at cell x, y of the session's screen. The virtual terminal drops it
+// when the program did not ask for the mouse.
+func (s *embedded) mouse(msg tea.MouseMsg, x, y int) {
+	m := uv.Mouse{X: x, Y: y, Button: uv.MouseButton(msg.Button)}
+	if msg.Shift {
+		m.Mod |= uv.ModShift
+	}
+	if msg.Alt {
+		m.Mod |= uv.ModAlt
+	}
+	if msg.Ctrl {
+		m.Mod |= uv.ModCtrl
+	}
+	var ev uv.MouseEvent
+	switch {
+	case tea.MouseEvent(msg).IsWheel():
+		ev = uv.MouseWheelEvent(m)
+	case msg.Action == tea.MouseActionRelease:
+		ev = uv.MouseReleaseEvent(m)
+	case msg.Action == tea.MouseActionMotion:
+		ev = uv.MouseMotionEvent(m)
+	default:
+		ev = uv.MouseClickEvent(m)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.emu.SendMouse(ev)
+}
+
+// footRows is how many rows the session gets beyond the frame, for its footer: the lines under the
+// input box of Claude Code, its status line and its mode line, which the borders of the frame show.
+const footRows = 2
+
+// frameSize is the inside of the board's frame, under the header and the blank line that parts them,
+// and above the bottom line.
+func (m model) frameSize() (cols, rows int) {
+	return max(10, m.width-2), max(1, m.height-frameTop-3)
+}
+
+// frameTop is the row of the frame's top border: a blank line under the header gives it air.
+const frameTop = headerHeight + 1
+
+// embedSize is the screen an embedded session gets: the frame, and the rows of its footer.
+func (m model) embedSize() (cols, rows int) {
+	cols, rows = m.frameSize()
+	return cols, rows + footRows
+}
+
+// split cuts the screen of a session into what the frame shows, rows lines anchored at the bottom,
+// and the footer its borders show: the lines under the last rule near the bottom, the bottom border
+// of Claude Code's input box, when there are a few of them. top is the row of the screen the
+// frame's first line shows; it is negative when the frame starts with blank lines.
+func split(screen []string, rows int, moveFooter bool) (frame, footer []string, top int) {
+	body := screen
+	if moveFooter {
+		for i := len(screen) - 1; i >= max(0, len(screen)-footerSearch); i-- {
+			if !isRule(escapes.ReplaceAllString(screen[i], "")) {
+				continue
+			}
+			var shown []string
+			for _, line := range screen[i+1:] {
+				if strings.TrimSpace(escapes.ReplaceAllString(line, "")) != "" {
+					shown = append(shown, line)
+				}
+			}
+			if len(shown) > 0 && len(shown) <= maxFooter {
+				body, footer = screen[:i+1], shown
+			}
+			break
+		}
+	}
+	// Blank rows at the bottom give way first, so that a screen with little on it starts at the top.
+	for len(body) > rows && strings.TrimSpace(escapes.ReplaceAllString(body[len(body)-1], "")) == "" {
+		body = body[:len(body)-1]
+	}
+	top = len(body) - rows
+	if top >= 0 {
+		return body[top:], footer, top
+	}
+	return append(make([]string, -top, rows), body...), footer, top
+}
+
+// maxFooter is the most lines a footer moved to the borders has, one for each: more, such as a list
+// under the input box, stays in the frame. The rule is looked for among the last footerSearch rows,
+// which leaves room for blank lines between it and the footer.
+const (
+	maxFooter    = 2
+	footerSearch = 6
+)
+
+// isRule is a line drawn across the screen, such as a border of Claude Code's input box.
+func isRule(line string) bool {
+	line = strings.TrimSpace(line)
+	return len([]rune(line)) >= 20 && strings.Trim(line, "─") == ""
+}
+
+// embedUpdate handles the messages of an embedded session, and the keys and the mouse while one is
+// shown; took is false for any other message.
+func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
+	switch msg := msg.(type) {
+	case embedMsg:
+		if m.session != nil {
+			m.session.hangUp()
+		}
+		cols, rows := m.embedSize()
+		s, err := startEmbed(msg.taskID, msg.argv, msg.env, msg.dir, cols, rows)
+		if err != nil {
+			m.say("The session could not be entered: "+err.Error(), true)
+			return m, nil, true
+		}
+		m.session, m.view = s, viewEmbed
+		return m, s.next(), true
+	case embedFrameMsg:
+		if msg.s != m.session {
+			return m, nil, true // a session already left
+		}
+		return m, msg.s.next(), true
+	case embedEndMsg:
+		if msg.s != m.session {
+			return m, nil, true
+		}
+		return m.leaveEmbed(), m.poll(), true
+	case tea.KeyMsg:
+		if m.session == nil || m.view != viewEmbed {
+			return m, nil, false
+		}
+		if !m.session.key(msg) {
+			m.session.hangUp()
+			return m.leaveEmbed(), m.poll(), true
+		}
+		return m, nil, true
+	case tea.MouseMsg:
+		if m.session == nil || m.view != viewEmbed {
+			return m, nil, false
+		}
+		cols, rows := m.frameSize()
+		x, y := msg.X-1, msg.Y-frameTop-1
+		if x >= 0 && x < cols && y >= 0 && y < rows {
+			_, _, top := split(m.session.lines(), rows, true)
+			if y+top >= 0 {
+				m.session.mouse(msg, x, y+top)
+			}
+			return m, nil, true
+		}
+		return m, nil, false // the rest of the screen is the board's: the buttons of the player
+	}
+	return m, nil, false
+}
+
+// leaveEmbed goes back to the board, on the row of the session that was shown.
+func (m model) leaveEmbed() model {
+	m.jump = m.session.taskID
+	m.session, m.view = nil, viewBoard
+	m.rebuild()
+	return m
+}
+
+// sessionFacts are the lines the header shows about an embedded session, from the board's own
+// knowledge of its task: which it is, who runs it where, and in which repository.
+func (m model) sessionFacts() []string {
+	t := m.taskByID(m.session.taskID)
+	if t == nil {
+		return []string{}
+	}
+	pair := func(name, value string, style lipgloss.Style) string {
+		if value == "" {
+			value, style = "-", dim
+		}
+		return render([]cell{c(fmt.Sprintf("%-9s", name+":"), accent), c(value, style)})
+	}
+	return []string{
+		pair("Task", t.Short+"  "+t.Title, plain),
+		pair("Profile", t.Profile, stateStyles["review"]),
+		pair("Host", localHost(), plain),
+		pair("Repo", t.Repo, stateStyles["parked"]),
+		pair("Branch", t.Branch, stateStyles["running"]),
+		pair("Dir", homeShort(t.Cwd), dim),
+	}
+}
+
+// homeShort writes a path under the home folder from ~.
+func homeShort(path string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" && (path == home || strings.HasPrefix(path, home+"/")) {
+		return "~" + path[len(home):]
+	}
+	return path
+}
+
+// localHost is user@host of this computer, where the board's sessions run.
+var localHost = sync.OnceValue(func() string {
+	host, _ := os.Hostname()
+	host, _, _ = strings.Cut(host, ".")
+	name := os.Getenv("USER")
+	if u, err := user.Current(); err == nil {
+		name = u.Username
+	}
+	return name + "@" + host
+})
+
+// trailing is the end of a line of the screen that shows nothing: spaces, and the styles around them.
+var trailing = regexp.MustCompile(`(\s|\x1b\[[0-9;:]*m)+$`)
+
+// leading is the start of a line of the screen up to its first space: styles, then spaces.
+var leading = regexp.MustCompile(`^((?:\x1b\[[0-9;:]*m)*) +`)
+
+// sessionBox draws the session inside a border: its name and the first line of its footer, the
+// status line of Claude Code, in the top border; the second, its mode line, in the bottom one.
+func sessionBox(title []cell, footer, lines []string, width int) []string {
+	frame := stateStyles["running"]
+	inner := max(10, width-2)
+	// a line of the session in a border, cut to room, with its styles closed before the border goes on
+	inset := func(text string, room int) (string, int) {
+		text = trailing.ReplaceAllString(text, "")
+		for loc := leading.FindStringSubmatchIndex(text); loc != nil; loc = leading.FindStringSubmatchIndex(text) {
+			text = text[:loc[3]] + text[loc[1]:] // the spaces go, the styles they sit among stay
+		}
+		if room < 4 || strings.TrimSpace(escapes.ReplaceAllString(text, "")) == "" {
+			return "", 0
+		}
+		text = plain.MaxWidth(room - 2).Render(text)
+		return " " + text + "\x1b[0m ", lipgloss.Width(text) + 2
+	}
+	// The name and the status line, centered in the top border the way boxed centers a title.
+	name := render(title)
+	group, used := " "+name+" ", lipgloss.Width(name)+2
+	if len(footer) > 0 {
+		status, w := inset(footer[0], inner-used-3)
+		group, used = group+frame.Render("─")+status, used+1+w
+	}
+	left := max(1, (inner-used)/2)
+	out := []string{frame.Render("┌"+strings.Repeat("─", left)) + group +
+		frame.Render(strings.Repeat("─", max(0, inner-left-used))+"┐")}
+	pad := plain.Width(inner).MaxWidth(inner)
+	for _, line := range lines {
+		out = append(out, frame.Render("│")+pad.Render(line)+frame.Render("│"))
+	}
+	foot, used := frame.Render("└─"), 1
+	if len(footer) > 1 {
+		mode, w := inset(footer[1], inner-used-1)
+		foot, used = foot+mode, used+w
+	}
+	return append(out, foot+frame.Render(strings.Repeat("─", max(0, inner-used))+"┘"))
+}
+
+// embedView draws the header, the session in the board's frame, and the bottom line.
+func (m model) embedView() string {
+	_, rows := m.frameSize()
+	screen, footer, _ := split(m.session.lines(), rows, true)
+	name := m.session.taskID
+	if t := m.taskByID(name); t != nil {
+		name = t.Short
+	}
+	title := []cell{c("session", stateStyles["parked"].Bold(true)), c("(", plain), c(name, stateStyles["review"]), c(")", plain)}
+	lines := append(m.headerWith(m.sessionFacts()), "")
+	lines = append(lines, sessionBox(title, footer, screen, m.width)...)
+	bottom := []cell{c("<ctrl-]>", stateStyles["running"]), c(" back to the board", dim)}
+	lines = append(lines, plain.MaxWidth(m.width).Render(m.withMusic(" "+render(bottom))))
+	return strings.Join(lines, "\n")
+}

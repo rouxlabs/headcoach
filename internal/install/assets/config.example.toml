@@ -66,6 +66,11 @@ mouse = false
 # macOS asks once to let your terminal control Spotify; Linux needs playerctl.
 spotify = false
 
+# a on the terminal board shows the session inside the board's frame, under the header and above the
+# bottom line, instead of handing it the whole terminal. Ctrl-] comes back. Only a session of a tmux
+# or of Herdr is shown this way: one with neither still takes the whole terminal.
+embed = false
+
 # Profile name = command that launches Claude Code for it.
 # A session whose CLAUDE_CONFIG_DIR ends with the profile name is filed under that profile.
 # With several accounts, name one profile per CLAUDE_CONFIG_DIR, for example:

@@ -1283,7 +1283,7 @@ func cmdTUI(e *env, p parsed) error {
 	}
 	state := filepath.Dir(cfg.DB)
 	return runTUI(e.client, p.get("theme", cfg.Theme), cfg.Workdir, cfg.ProfileNames(),
-		filepath.Join(state, "columns"), filepath.Join(state, "tab"), filepath.Join(state, "welcomed"), cfg.Mouse, cfg.Spotify, len(cfg.Tracked) > 0)
+		filepath.Join(state, "columns"), filepath.Join(state, "tab"), filepath.Join(state, "welcomed"), cfg.Mouse, cfg.Spotify, len(cfg.Tracked) > 0, cfg.Embed)
 }
 
 // --- setup ---------------------------------------------------------------------------

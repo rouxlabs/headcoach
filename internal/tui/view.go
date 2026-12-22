@@ -48,7 +48,7 @@ const (
 	help         = `j / k, arrows   move the cursor
 g / G           go to the top or the bottom; pgup / pgdn move a page
 a               attach: enter the session in this terminal, Ctrl-] comes back; a sub-agent enters
-                its main session
+                its main session; with embed = true the session shows inside the board's frame
 tab             recent tasks: the last 10 you entered, the latest first; tab moves, enter, a or the
                 number enters one; inside a session of the board's tmux, Ctrl-\ opens them too, and
                 Ctrl-^ goes straight back to the last one
@@ -118,6 +118,10 @@ var logo = []string{
 
 // hint is one key shown in the header, with what it does.
 type hint struct{ key, does string }
+
+// embedHintKeys are the keys of the header while a session is shown in the frame: every other key
+// goes to the session.
+var embedHintKeys = [][]hint{{{"ctrl-]", " back to the board"}}} // the key fills its 8 cells: the space parts them
 
 // hintKeys are the keys shown in the header, k9s style, in columns. The full list is behind ?.
 var hintKeys = [][]hint{
@@ -514,7 +518,11 @@ func tableLines(columns []column, widths []int, rows [][]cell, cursor, width int
 
 // header is the k9s-style block above the table: the facts on the left, key hints in the middle,
 // the logo on the right. Hints and logo give way on a narrow terminal.
-func (m model) header() []string {
+func (m model) header() []string { return m.headerWith(nil) }
+
+// headerWith is the header with lines of its own in place of the key hints and the usage panel, such
+// as the facts of an embedded session. They show where the hints would, on a terminal wide enough.
+func (m model) headerWith(extra []string) []string {
 	// The counts follow the tab.
 	tabbed := m.tabTasks()
 	count := map[string]int{}
@@ -556,6 +564,8 @@ func (m model) header() []string {
 		hints = reviewHintKeys
 	case m.view == viewColumns:
 		hints = columnsHintKeys
+	case m.view == viewEmbed:
+		hints = embedHintKeys
 	}
 	// One account gets a panel like Claude Code's /status right of the hints, when it has the room;
 	// the 5h and 7d rows of the left column then give way to it.
@@ -565,6 +575,9 @@ func (m model) header() []string {
 	var panel []string
 	if width := min(72, m.width-panelFrom-len(logo[0])-3); m.width >= 104 && width >= 40 && m.down == "" {
 		panel = m.usagePanel(width)
+	}
+	if extra != nil {
+		panel, hints = nil, nil
 	}
 	if panel != nil {
 		left[4], left[5] = "", ""
@@ -579,6 +592,13 @@ func (m model) header() []string {
 			// Cut, then padded: Width alone would wrap a long line onto a line of its own.
 			line = plain.MaxWidth(hintsFrom - hintsGap).Render(line)
 			line += strings.Repeat(" ", max(0, hintsFrom-lipgloss.Width(line)))
+			if i < len(extra) {
+				room := m.width - hintsFrom
+				if m.width >= 130 {
+					room -= lipgloss.Width(logo[i]) + 1
+				}
+				line += plain.MaxWidth(max(0, room)).Render(extra[i])
+			}
 			var row []cell
 			for n, col := range hints {
 				if hintsFrom+hintWidth*(n+1) > m.width { // a column that does not fit is left out, not cut

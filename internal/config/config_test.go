@@ -62,7 +62,7 @@ func TestDefaultsWhenTheFileIsMissing(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Profiles, []Profile{{"default", "claude"}}) {
 		t.Errorf("profiles = %v", cfg.Profiles)
 	}
-	if len(cfg.RepoRoots) != 0 || cfg.TmuxSession != "" || !cfg.PrivateTmux || cfg.Mouse || len(cfg.Tracked) != 0 {
+	if len(cfg.RepoRoots) != 0 || cfg.TmuxSession != "" || !cfg.PrivateTmux || cfg.Mouse || cfg.Embed || len(cfg.Tracked) != 0 {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
 	if want := filepath.Join(tmp, "default-state", "board.db"); cfg.DB != want {
@@ -82,6 +82,7 @@ private_tmux = false
 mouse = true
 tracked = ["team"]
 spotify = true
+embed = true
 [profiles]
 team = "claude-team"
 personal = "claude-personal --verbose"
@@ -105,6 +106,9 @@ personal = "claude-personal --verbose"
 	}
 	if !cfg.Spotify {
 		t.Error("spotify = true was not read")
+	}
+	if !cfg.Embed {
+		t.Error("embed = true was not read")
 	}
 	if !cfg.Mouse {
 		t.Error("mouse = true was not read")

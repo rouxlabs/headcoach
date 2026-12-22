@@ -80,7 +80,7 @@ Then:
 | Key | Action |
 |---|---|
 | `j` `k`, arrows | move the cursor; `g` `G` go to the top or the bottom, `pgup` `pgdn` move a page |
-| `a` | enter the session, `Ctrl-]` comes back; on a sub-agent, its main session |
+| `a` | enter the session, `Ctrl-]` comes back; on a sub-agent, its main session; with `embed = true` the session shows inside the board's frame |
 | `tab` | recent tasks: the last 10 you entered, the latest first; `tab` moves, `enter`, `a` or the number enters one, see [Recent tasks](#recent-tasks) |
 | `enter` | open the session: details, history, log |
 | `tab` | in an open session, pick in turn the ids of the tasks it names, such as those a coordinator created, Done ones too: `enter` opens the one picked, `shift+tab` goes back, `esc` stops; with `mouse = true`, a click opens one |
@@ -414,6 +414,7 @@ Then:
 - `tracked = ["work"]` shows `untracked` on the tasks of those profiles that do not say what drives them, see [What drives a task](#what-drives-a-task)
 - `mouse = true` lets a click on a task id in an open session open that task; the board then takes the mouse, so Option-drag on macOS or Shift-drag elsewhere selects text
 - `spotify = true` shows the track Spotify plays at the bottom right of the board, with an equalizer that moves while it plays: `<` goes to the previous track, `=` plays or pauses, `>` goes to the next; macOS asks once to let your terminal control Spotify, Linux needs `playerctl`; with `mouse = true`, the buttons `◀◀ ▮▮ ▶▶` at the end of the line take a click
+- `embed = true` shows the session `a` enters inside the terminal board's frame, with the header and the bottom line still in sight, instead of handing it the whole terminal; the header shows the session's task, profile, user@host, repo, branch and folder in place of the board's keys, Claude Code's status line moves to the frame's top border and its mode line to the bottom one, so the frame ends on the input box; `Ctrl-]` comes back; with `mouse = true`, a click inside the frame goes to the session, the rest to the board; a session of neither tmux nor Herdr still takes the whole terminal
 - a `--dir` folder that does not exist yet is created after a y/n prompt
 
 ## Uninstall
