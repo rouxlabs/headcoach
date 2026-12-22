@@ -57,7 +57,8 @@ mouse = false
 
 # Profiles whose tasks should say what drives them: a merge request, a todo, guidance, or the tasks a
 # coordinator leads, set with hc new --kind or hc kind. A task of such a profile that says nothing
-# shows untracked on the boards.
+# shows untracked on the boards. The KIND column of the terminal board shows by default once a
+# profile is tracked.
 # tracked = ["work"]
 
 # Profile name = command that launches Claude Code for it.

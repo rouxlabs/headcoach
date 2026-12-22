@@ -126,6 +126,8 @@ func loaded(t *testing.T, d *daemon, tasks ...api.Task) model {
 		url = d.web.URL
 	}
 	m := newModel(client.New(url))
+	// The board tracks a profile, so KIND shows: TestKindShowsWhenAProfileIsTracked covers one that does not.
+	m.tracking, m.layout = true, defaultLayout(true)
 	return send(t, m, tea.WindowSizeMsg{Width: 200, Height: 20}, boardMsg{board: api.Tasks{Tasks: tasks}})
 }
 

@@ -25,7 +25,7 @@ const allColumns = "TASK STATE KIND PROFILE MODEL EFFORT PERSONA REPO TMUX AGE I
 func TestTheColumnsViewHidesMovesAndSaves(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "columns")
 	m := loaded(t, nil, task("aaaa0001", "running", 1))
-	m.layout, m.layoutPath = readLayout(path), path
+	m.layout, m.layoutPath = readLayout(path, true), path
 	if names(m.layout) != allColumns {
 		t.Fatalf("without a file the layout is %q", names(m.layout))
 	}
@@ -61,12 +61,12 @@ func TestTheColumnsViewHidesMovesAndSaves(t *testing.T) {
 
 	// A restart reads it back; r goes back to the default.
 	fresh := loaded(t, nil)
-	fresh.layout, fresh.layoutPath = readLayout(path), path
+	fresh.layout, fresh.layoutPath = readLayout(path, true), path
 	if names(fresh.layout) != names(m.layout) {
 		t.Errorf("read back %q, want %q", names(fresh.layout), names(m.layout))
 	}
 	fresh, _ = press(t, fresh, "C", "r")
-	if names(fresh.layout) != allColumns || names(readLayout(path)) != allColumns {
+	if names(fresh.layout) != allColumns || names(readLayout(path, true)) != allColumns {
 		t.Errorf("r left %q", names(fresh.layout))
 	}
 }
@@ -79,7 +79,7 @@ func TestReadLayoutMendsTheFile(t *testing.T) {
 	// TASK goes first, TITLE is shown, NOPE and the second COST are dropped, the missing ones come in
 	// right after the column before them in the default order.
 	want := "TASK COST TIMER SCHEDULE TITLE LAST -STATE KIND PROFILE MODEL EFFORT PERSONA REPO TMUX AGE IDLE CTX IN OUT CACHE"
-	if got := names(readLayout(path)); got != want {
+	if got := names(readLayout(path, true)); got != want {
 		t.Errorf("layout %q, want %q", got, want)
 	}
 	// A file saved before MODEL, EFFORT, TIMER and SCHEDULE existed, with PROFILE hidden and LAST moved up.
@@ -88,10 +88,10 @@ func TestReadLayoutMendsTheFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	want = "TASK LAST STATE KIND -PROFILE MODEL EFFORT PERSONA REPO TMUX AGE IDLE CTX IN OUT CACHE COST TIMER SCHEDULE TITLE"
-	if got := names(readLayout(path)); got != want {
+	if got := names(readLayout(path, true)); got != want {
 		t.Errorf("an older file gave %q, want %q", got, want)
 	}
-	if got := names(readLayout(filepath.Join(t.TempDir(), "missing"))); got != allColumns {
+	if got := names(readLayout(filepath.Join(t.TempDir(), "missing"), true)); got != allColumns {
 		t.Errorf("a missing file gave %q", got)
 	}
 }
@@ -117,5 +117,30 @@ func TestColumnsCommand(t *testing.T) {
 	}
 	if !got.idle() { // each change is saved at once: an update may reload the board here
 		t.Error("the columns view holds back a reload")
+	}
+}
+
+// A board that tracks no profile hides KIND until you show it: by default, after r, and when a saved
+// layout from before KIND has no line for it. One that tracks a profile shows it.
+func TestKindShowsWhenAProfileIsTracked(t *testing.T) {
+	untracked := strings.Replace(allColumns, " KIND ", " -KIND ", 1)
+	if got := names(defaultLayout(false)); got != untracked {
+		t.Errorf("default without tracking = %q", got)
+	}
+	if got := names(defaultLayout(true)); got != allColumns {
+		t.Errorf("default with tracking = %q", got)
+	}
+	path := filepath.Join(t.TempDir(), "columns")
+	if err := os.WriteFile(path, []byte("TASK\nSTATE\nPROFILE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(readLayout(path, false)); !strings.Contains(got, "STATE -KIND PROFILE") {
+		t.Errorf("an older layout without tracking = %q", got)
+	}
+	if got := names(readLayout(path, true)); !strings.Contains(got, "STATE KIND PROFILE") {
+		t.Errorf("an older layout with tracking = %q", got)
+	}
+	if got := names(readLayout(filepath.Join(t.TempDir(), "missing"), false)); got != untracked {
+		t.Errorf("no layout without tracking = %q", got)
 	}
 }

@@ -171,7 +171,7 @@ Then:
 - `hc new --kind mr --ref https://github.com/acme/shop/pull/12 "<prompt>"` sets both on a new task
 - `hc kind <id> todo https://example.com/todo/42` sets them on a task already there, `hc kind <id> none` clears the kind
 - a task with no kind that drives others shows `lead`, and one whose ref is a merge or pull request shows `mr`
-- the KIND column of the terminal board shows it, and the detail of a task its kind and its ref; `C` hides the column
+- the KIND column of the terminal board shows it, and the detail of a task its kind and its ref; the column shows by default once `tracked` names a profile, and `C` shows or hides it either way
 - the web board puts a badge on each card, a link to the ref, a Kind column in the List, and a sort by kind
 - `tracked = ["work"]` in the config names the profiles whose tasks should say what drives them: one that says nothing shows `untracked`, in red, until you set its kind
 - `PATCH /api/tasks/<id>` takes `kind` and `ref`, and every task in the API carries `kind` and `ref` as set, and `shown_kind` as the boards show it; `hc ls --json` too

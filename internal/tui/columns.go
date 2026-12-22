@@ -43,11 +43,18 @@ func pinned(col int) string {
 	return ""
 }
 
-// defaultLayout is every column, shown, in the order of columns.
-func defaultLayout() []choice {
+// shownByDefault says whether a column shows before you choose: KIND only when the config tracks a
+// profile, since a board that tracks none would fill it with dashes.
+func shownByDefault(col int, tracking bool) bool {
+	return columns[col].name != "KIND" || tracking
+}
+
+// defaultLayout is every column in the order of columns, shown but for KIND on a board that tracks no
+// profile.
+func defaultLayout(tracking bool) []choice {
 	out := make([]choice, len(columns))
 	for i := range columns {
-		out[i] = choice{i, true}
+		out[i] = choice{i, shownByDefault(i, tracking)}
 	}
 	return out
 }
@@ -55,11 +62,12 @@ func defaultLayout() []choice {
 // readLayout reads the columns saved in path: one name per line, in order, a hidden one after a
 // "-". An unknown name is skipped, a column missing from the file, one a later release added, is
 // shown after the column before it in the default order, and TASK and TITLE are put back in place
-// whatever the file says. No file, or no path: the default.
-func readLayout(path string) []choice {
+// whatever the file says. No file, or no path: the default. A column missing from the file is shown as
+// it is by default.
+func readLayout(path string, tracking bool) []choice {
 	data, err := os.ReadFile(path)
 	if path == "" || err != nil {
-		return defaultLayout()
+		return defaultLayout(tracking)
 	}
 	seen := map[int]bool{}
 	var out []choice
@@ -79,7 +87,7 @@ func readLayout(path string) []choice {
 		}
 		// Right after the column before it in the default order: the loop put that one in already.
 		at := slices.IndexFunc(out, func(ch choice) bool { return ch.col == i-1 }) + 1
-		out = slices.Insert(out, at, choice{i, true})
+		out = slices.Insert(out, at, choice{i, shownByDefault(i, tracking)})
 		seen[i] = true
 	}
 	for i := range out {
@@ -181,7 +189,7 @@ func (m model) columnsKey(key string) (tea.Model, tea.Cmd) {
 		m.note("Column keys (any key closes)", columnsHelp, nil)
 	case "r":
 		m.colCursor = 0
-		m.setLayout(defaultLayout(), "Default columns")
+		m.setLayout(defaultLayout(m.tracking), "Default columns")
 	case " ":
 		ch := m.layout[m.colCursor]
 		if pinned(ch.col) != "" {
