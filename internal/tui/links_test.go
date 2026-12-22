@@ -247,3 +247,54 @@ func TestMouseOffByDefault(t *testing.T) {
 		t.Error("the help does not list tab and the mouse setting")
 	}
 }
+
+// A click on a key of the header presses it, in the views that show them.
+func TestHintClick(t *testing.T) {
+	m := loaded(t, nil, task("run00001", "running", 1))
+	at := func(m model, key string) (int, int) {
+		for n, col := range m.hints() {
+			for y, h := range col {
+				if h.key == key {
+					return hintsFrom + n*hintWidth + 1, y
+				}
+			}
+		}
+		t.Fatalf("no hint %q in view %v", key, m.view)
+		return 0, 0
+	}
+	x, y := at(m, "S")
+	if !strings.Contains(m.header()[y][x-1:], "<S>") {
+		t.Fatalf("<S> is not drawn at %d,%d: %q", x, y, m.header()[y])
+	}
+	for _, miss := range []tea.MouseMsg{click(hintsFrom-1, y), click(x, headerHeight),
+		{X: x, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonRight}} {
+		if next := send(t, m, miss); next.view != viewBoard {
+			t.Errorf("a click at %d,%d left the board", miss.X, miss.Y)
+		}
+	}
+	asking := m
+	asking.asking = "title"
+	if next := send(t, asking, click(x, y)); next.view != viewBoard {
+		t.Error("a click went through while a line is typed")
+	}
+	narrow := send(t, m, tea.WindowSizeMsg{Width: 100, Height: 20})
+	if next := send(t, narrow, click(x, y)); next.view != viewBoard {
+		t.Error("a click on a terminal too narrow for hints pressed one")
+	}
+	if m = send(t, m, click(x, y)); m.view != viewSchedules {
+		t.Fatalf("a click on <S> opened view %v", m.view)
+	}
+	if key, ok := m.hintAt(at(m, "space")); !ok || key.String() != " " {
+		t.Errorf("<space> is the key %q", key.String())
+	}
+	if key, ok := m.hintAt(at(m, "enter")); !ok || key.String() != "enter" {
+		t.Errorf("<enter> is the key %q", key.String())
+	}
+	if m = send(t, m, click(at(m, "esc"))); m.view != viewBoard {
+		t.Errorf("a click on <esc> left view %v", m.view)
+	}
+	m.view = viewColumns
+	if _, ok := m.hintAt(at(m, "J/K")); ok {
+		t.Error("a hint of two keys is a click")
+	}
+}

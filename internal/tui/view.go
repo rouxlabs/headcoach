@@ -87,6 +87,7 @@ w               coordinator view: the tasks this one drives, or its parent drive
                 and what waits on you among them
 C               columns: show, hide and reorder the columns of the board, kept after a restart
 ?               this help
+click           with mouse = true in the config, a click on a key of the header presses it
 Q               quit (q or escape closes a view)`
 )
 
@@ -496,6 +497,21 @@ func tableLines(columns []column, widths []int, rows [][]cell, cursor, width int
 	return lines
 }
 
+// hints are the keys the header shows in this view, in columns.
+func (m model) hints() [][]hint {
+	switch {
+	case m.view == viewBoard && m.selecting:
+		return selectHintKeys
+	case m.view == viewSchedules:
+		return scheduleHintKeys
+	case m.view == viewReview:
+		return reviewHintKeys
+	case m.view == viewColumns:
+		return columnsHintKeys
+	}
+	return hintKeys
+}
+
 // header is the k9s-style block above the table: the facts on the left, key hints in the middle,
 // the logo on the right. Hints and logo give way on a narrow terminal.
 func (m model) header() []string {
@@ -528,17 +544,7 @@ func (m model) header() []string {
 	}
 	key := stateStyles["running"]
 	var out []string
-	hints := hintKeys
-	switch {
-	case m.view == viewBoard && m.selecting:
-		hints = selectHintKeys
-	case m.view == viewSchedules:
-		hints = scheduleHintKeys
-	case m.view == viewReview:
-		hints = reviewHintKeys
-	case m.view == viewColumns:
-		hints = columnsHintKeys
-	}
+	hints := m.hints()
 	// One account gets a panel like Claude Code's /status right of the hints, when it has the room;
 	// the 5h and 7d rows of the left column then give way to it.
 	// It is placed after the hints of the board in every view, so it shows at the same widths in all.

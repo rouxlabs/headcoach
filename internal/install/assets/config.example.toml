@@ -50,7 +50,8 @@ theme = "terminal"
 # "12h" or "90m", or 0 to keep them all in sight. A pinned task, or one you show again with h, stays.
 # done_hide_after = "12h"
 
-# The terminal board takes the mouse: a click on a task id in the detail of a task opens that task.
+# The terminal board takes the mouse: a click on a key of the header presses it, and a click on a task id
+# in the detail of a task opens that task.
 # Your terminal no longer selects text with a plain drag then: hold Option on macOS, Shift elsewhere.
 # Without it, tab picks the task ids in turn and enter opens one.
 mouse = false

@@ -49,7 +49,8 @@ type Config struct {
 	Workdir string
 	// DoneHideAfter is how long a task stays in sight in Done before the board hides it. Zero: never.
 	DoneHideAfter time.Duration
-	// Mouse lets the terminal board take the mouse: a click on a task id in a task's detail opens it.
+	// Mouse lets the terminal board take the mouse: a click on a key of the header presses it, a click
+	// on a task id in a task's detail opens it.
 	Mouse bool
 }
 

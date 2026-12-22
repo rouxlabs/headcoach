@@ -237,12 +237,47 @@ func (m model) linkAtCell(x, y int) int {
 	return -1
 }
 
-// mouse handles a mouse event: a click on a link of the detail opens it, the wheel scrolls the detail.
+// hintAt is the key press of the hint the header draws at a cell, for a click on it. A hint of two keys,
+// such as J/K, is not one press: a click on it does nothing.
+func (m model) hintAt(x, y int) (tea.KeyMsg, bool) {
+	if m.width < 104 || y < 0 || y >= headerHeight || x < hintsFrom {
+		return tea.KeyMsg{}, false
+	}
+	hints, n := m.hints(), (x-hintsFrom)/hintWidth
+	if n >= len(hints) || hintsFrom+hintWidth*(n+1) > m.width || y >= len(hints[n]) {
+		return tea.KeyMsg{}, false
+	}
+	switch key := hints[n][y].key; key {
+	case "enter":
+		return tea.KeyMsg{Type: tea.KeyEnter}, true
+	case "esc":
+		return tea.KeyMsg{Type: tea.KeyEsc}, true
+	case "space":
+		return tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}, true
+	default:
+		if r := []rune(key); len(r) == 1 {
+			return tea.KeyMsg{Type: tea.KeyRunes, Runes: r}, true
+		}
+	}
+	return tea.KeyMsg{}, false
+}
+
+// mouse handles a mouse event: a click on a key of the header presses it, a click on a link of the
+// detail opens it, the wheel scrolls the detail.
 func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	if m.view != viewDetail {
+	click := msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft
+	switch m.view {
+	case viewBoard, viewSchedules, viewReview, viewColumns:
+		// Not while a line is typed: the key would go into it.
+		if key, ok := m.hintAt(msg.X, msg.Y); click && ok && m.asking == "" {
+			return m.Update(key)
+		}
+		return m, nil
+	case viewDetail:
+	default:
 		return m, nil
 	}
-	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+	if click {
 		if i := m.linkAtCell(msg.X, msg.Y); i >= 0 {
 			return m, m.jumpTo(m.links[i].id)
 		}
