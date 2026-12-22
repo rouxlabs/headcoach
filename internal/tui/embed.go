@@ -618,6 +618,14 @@ func sessionBox(frame lipgloss.Style, title []cell, footer, lines []string, widt
 	return append(out, foot+frame.Render(strings.Repeat("─", max(0, inner-used))+"┘"))
 }
 
+// wayOut is what <ctrl-]> does in a frame, as its bottom line says it.
+func (m model) wayOut() string {
+	if m.pluginTab != "" {
+		return " board keys"
+	}
+	return " back to the board"
+}
+
 // embedView draws the header, the session or the plugin in the board's frame, and the bottom line.
 // A plugin keeps the tabs of the board between the header and the frame; its border is dim while it
 // is only watched.
@@ -629,9 +637,8 @@ func (m model) embedView() string {
 	var title []cell
 	key := stateStyles["running"]
 	border := key
-	bottom := []cell{c("<ctrl-]>", key), c(" back to the board", dim)}
+	bottom := []cell{c("<ctrl-]>", key), c(m.wayOut(), dim)}
 	if plugin != "" {
-		bottom = []cell{c("<ctrl-]>", key), c(" board keys", dim)}
 		if m.view != viewEmbed {
 			border = dim
 			bottom = []cell{c("<a>", key), c(" enter  ", dim), c("<[ ]>", key), c(" tabs", dim)}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/rouxlabs/headcoach/internal/config"
 )
@@ -585,5 +586,126 @@ func TestPluginStatusReadOnLeaving(t *testing.T) {
 	m, _ = press(t, m, "[")
 	if m = ended(t, m); !m.status["Watch"].reading {
 		t.Error("the end of the command did not read the status")
+	}
+}
+
+// pressOn clicks the middle of the first text on line row of the screen.
+func pressOn(t *testing.T, m model, row int, text string) model {
+	t.Helper()
+	line := plainText(strings.Split(m.View(), "\n")[row])
+	at := strings.Index(line, text)
+	if at < 0 {
+		t.Fatalf("no %q on line %d: %q", text, row, line)
+	}
+	return send(t, m, click(lipgloss.Width(line[:at])+lipgloss.Width(text)/2, row))
+}
+
+// clickable is a board with the mouse on, two profiles and two plugins.
+func clickable(t *testing.T) model {
+	t.Helper()
+	fakeStatus(t, "", nil)
+	m := plugged(t, "sleep 30", "work", "home")
+	m.plugins = []config.Plugin{{Name: "One", Command: "sleep 30"}, {Name: "Two", Command: "sleep 30"}}
+	m.mouseOn = true
+	return send(t, m, tea.WindowSizeMsg{Width: 140, Height: 24})
+}
+
+func TestClickOnTabs(t *testing.T) {
+	m := clickable(t)
+	for _, want := range []struct{ name, tab, plugin string }{
+		{"work", "work", ""}, {"home", "home", ""}, {"One", "home", "One"},
+		{"Two", "home", "Two"}, {"All", "", ""},
+	} {
+		m = pressOn(t, m, headerHeight, " "+want.name+" ")
+		if m.view != viewBoard || m.tab != want.tab || m.pluginTab != want.plugin {
+			t.Fatalf("a click on %s: view %d, tab %q, plugin %q", want.name, m.view, m.tab, m.pluginTab)
+		}
+		if m.session != nil {
+			t.Cleanup(m.session.hangUp)
+		}
+	}
+	for _, at := range [][2]int{{0, headerHeight}, {100, headerHeight}, {135, 2}} { // beside the tabs, the logo
+		if got := send(t, m, click(at[0], at[1])); got.view != viewBoard || got.tab != "" || got.pluginTab != "" || got.notice != "" {
+			t.Errorf("a click at %v did something", at)
+		}
+	}
+	m.mouseOn = false
+	if m = pressOn(t, m, headerHeight, " work "); m.tab != "" {
+		t.Error("a click was taken with the mouse off")
+	}
+}
+
+// From a plugin entered, a click on another tab leaves it running; one on its own tab changes
+// nothing.
+func TestClickAwayFromAPlugin(t *testing.T) {
+	m := pressOn(t, clickable(t), headerHeight, " One ")
+	s := m.session
+	m, _ = press(t, m, "a")
+	if m = pressOn(t, m, headerHeight, " One "); m.view != viewEmbed || m.session != s || s.hungUp.Load() {
+		t.Fatal("a click on its own tab left the plugin")
+	}
+	if m = pressOn(t, m, headerHeight, " work "); m.view != viewBoard || m.tab != "work" || m.session != nil || s.hungUp.Load() || m.running["One"] != s {
+		t.Errorf("view %d, tab %q, the command hung up: %v", m.view, m.tab, s.hungUp.Load())
+	}
+}
+
+// A click on another tab takes the focus from a plugin entered, once; coming back gives none.
+func TestClickAwayBlursThePlugin(t *testing.T) {
+	m, s, f := plugin(t)
+	m.mouseOn = true
+	m = send(t, m, tea.WindowSizeMsg{Width: 140, Height: 24})
+	f.print(t, s, "\x1b[?1004h")
+	f.typed(t, "\x1b[O")
+	m, _ = press(t, m, "a")
+	f.typed(t, "\x1b[I")
+	m = pressOn(t, m, headerHeight, " work ")
+	f.typed(t, "\x1b[O")
+	if m = pressOn(t, m, headerHeight, " Watch "); m.session != s || !m.watching() {
+		t.Fatalf("a click did not come back: view %d, plugin %q", m.view, m.pluginTab)
+	}
+	m, _ = press(t, m, "a")
+	f.typed(t, "\x1b[I") // nothing was sent on the way back, or this would read it first
+}
+
+func TestClickOnKeys(t *testing.T) {
+	m := pressOn(t, clickable(t), 2, "<n>")
+	if m.asking != "newdir" {
+		t.Fatalf("<n> on the board asked %q", m.asking)
+	}
+	if m = pressOn(t, m, headerHeight, " One "); m.pluginTab != "" {
+		t.Error("a click changed tab while a line was typed")
+	}
+	m = pressOn(t, clickable(t), headerHeight, " One ")
+	t.Cleanup(m.session.hangUp)
+	if m = pressOn(t, m, 0, "<a>"); m.view != viewEmbed {
+		t.Fatal("<a> did not enter")
+	}
+	for _, row := range []int{0, 23} { // the header, the bottom line
+		if m = pressOn(t, m, row, "<ctrl-]>"); !m.watching() {
+			t.Fatalf("<ctrl-]> on line %d did not give the keys back", row)
+		}
+		m, _ = press(t, m, "a")
+	}
+	// <ctrl-]> leaves a session too, whose header shows no keys.
+	m, _, _ = embeddedModel(t, 140, 24)
+	m.mouseOn = true
+	if m = pressOn(t, m, 23, "<ctrl-]>"); m.view != viewBoard || m.session != nil {
+		t.Error("<ctrl-]> did not leave the session")
+	}
+}
+
+// The two halves of <[ ]> are its two keys: [ goes back to the tab before the plugin, ] on to the next.
+func TestClickOnTheTabKeys(t *testing.T) {
+	for in, want := range map[int]string{1: "", 3: "Two"} {
+		m := pressOn(t, clickable(t), headerHeight, " One ")
+		t.Cleanup(m.session.hangUp)
+		line := plainText(strings.Split(m.View(), "\n")[1])
+		m = send(t, m, click(lipgloss.Width(line[:strings.Index(line, "<[ ]>")])+in, 1))
+		if m.session != nil {
+			t.Cleanup(m.session.hangUp)
+		}
+		if m.pluginTab != want || want == "" && m.tab != "home" {
+			t.Errorf("cell %d of <[ ]>: tab %q, plugin %q", in, m.tab, m.pluginTab)
+		}
 	}
 }

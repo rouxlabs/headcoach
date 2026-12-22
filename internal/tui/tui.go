@@ -625,8 +625,19 @@ func (m model) tabTasks() []api.Task { return format.ByProfile(m.tasks, m.tab) }
 // tabCells draws the tab line: All, each profile and each plugin, the one shown highlighted. A
 // plugin's name is followed by what its status command said.
 func (m model) tabCells() []cell {
+	cells, _ := m.tabBar()
+	return cells
+}
+
+// tabSpan is the columns a tab takes on the tab line: from, up to but not to.
+type tabSpan struct{ from, to int }
+
+// tabBar is the cells of the tab line, and the columns of each tab, in the order of the bar.
+func (m model) tabBar() ([]cell, []tabSpan) {
+	var spans []tabSpan
 	running := m.pluginTab
 	cells := []cell{c(" ", plain)}
+	column := 1 // where the next tab starts
 	add := func(name string, lit bool, status pluginStatus) {
 		style, said := dim, accent
 		if lit {
@@ -636,11 +647,19 @@ func (m model) tabCells() []cell {
 		if status.failed {
 			text, said = "?", style
 		}
+		drawn := len(cells)
 		cells = append(cells, c(" "+name, style))
 		if text != "" {
 			cells = append(cells, c(" "+text, said))
 		}
-		cells = append(cells, c(" ", style), c(" ", plain))
+		cells = append(cells, c(" ", style))
+		from := column
+		for _, piece := range cells[drawn:] {
+			column += lipgloss.Width(piece.text)
+		}
+		spans = append(spans, tabSpan{from, column})
+		cells = append(cells, c(" ", plain))
+		column++
 	}
 	for _, tab := range m.tabs() {
 		name := tab
@@ -654,11 +673,11 @@ func (m model) tabCells() []cell {
 	}
 	switch {
 	case running != "" && m.view == viewEmbed:
-		return append(cells, c(" ctrl-] board keys", dim))
+		return append(cells, c(" ctrl-] board keys", dim)), spans
 	case running != "":
-		return append(cells, c(" [ ] switch · a enter", dim))
+		return append(cells, c(" [ ] switch · a enter", dim)), spans
 	}
-	return append(cells, c(" [ ] switch", dim))
+	return append(cells, c(" [ ] switch", dim)), spans
 }
 
 // tableHeight is how many rows fit on screen.

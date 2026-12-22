@@ -95,6 +95,8 @@ w               coordinator view: the tasks this one drives, or its parent drive
 C               columns: show, hide and reorder the columns of the board, kept after a restart
 < = >           previous track, play or pause, next track of Spotify, with spotify = true in the config;
                 the bottom line shows the track, and with mouse = true its buttons ◀◀ ▮▮ ▶▶ take a click
+click           with mouse = true: a tab goes to it, a key the header shows presses it, and
+                <ctrl-]> under a frame does what the key does
 ?               this help
 Q               quit (q or escape closes a view)`
 )
@@ -532,6 +534,27 @@ func tableLines(columns []column, widths []int, rows [][]cell, cursor, width int
 // the logo on the right. Hints and logo give way on a narrow terminal.
 func (m model) header() []string { return m.headerWith(nil) }
 
+// hints are the keys the header shows in this view, in columns.
+func (m model) hints() [][]hint {
+	switch {
+	case m.view == viewBoard && m.selecting:
+		return selectHintKeys
+	case m.view == viewSchedules:
+		return scheduleHintKeys
+	case m.view == viewReview:
+		return reviewHintKeys
+	case m.view == viewColumns:
+		return columnsHintKeys
+	case m.view == viewEmbed && m.pluginTab != "":
+		return enteredHintKeys
+	case m.view == viewEmbed:
+		return embedHintKeys
+	case m.view == viewBoard && m.pluginTab != "":
+		return watchHintKeys
+	}
+	return hintKeys
+}
+
 // headerWith is the header with lines of its own in place of the key hints and the usage panel, such
 // as the facts of an embedded session. They show where the hints would, on a terminal wide enough.
 func (m model) headerWith(extra []string) []string {
@@ -566,23 +589,7 @@ func (m model) headerWith(extra []string) []string {
 	}
 	key := stateStyles["running"]
 	var out []string
-	hints := hintKeys
-	switch {
-	case m.view == viewBoard && m.selecting:
-		hints = selectHintKeys
-	case m.view == viewSchedules:
-		hints = scheduleHintKeys
-	case m.view == viewReview:
-		hints = reviewHintKeys
-	case m.view == viewColumns:
-		hints = columnsHintKeys
-	case m.view == viewEmbed && m.pluginTab != "":
-		hints = enteredHintKeys
-	case m.view == viewEmbed:
-		hints = embedHintKeys
-	case m.view == viewBoard && m.pluginTab != "":
-		hints = watchHintKeys
-	}
+	hints := m.hints()
 	// One account gets a panel like Claude Code's /status right of the hints, when it has the room;
 	// the 5h and 7d rows of the left column then give way to it.
 	// It is placed after the hints of the board in every view, so it shows at the same widths in all.

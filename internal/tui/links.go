@@ -237,8 +237,8 @@ func (m model) linkAtCell(x, y int) int {
 	return -1
 }
 
-// mouse handles a mouse event: a click on a button of the player presses it, a click on a link of the
-// detail opens it, the wheel scrolls the detail.
+// mouse handles a mouse event: a click on a button of the player presses it, one on a tab or a key of
+// the header does what they say, one on a link of the detail opens it, the wheel scrolls the detail.
 func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.view != viewDetail {
 		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
@@ -246,8 +246,8 @@ func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				m, cmd, _ := m.musicKey(key)
 				return m, cmd
 			}
-			if _, _, inside := m.inFrame(msg.X, msg.Y); inside && m.mouseOn && m.watching() {
-				m.view = viewEmbed // like a: the click goes in, the next ones are the command's
+			if m.mouseOn {
+				return m.click(msg.X, msg.Y)
 			}
 		}
 		return m, nil
