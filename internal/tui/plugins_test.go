@@ -903,15 +903,8 @@ func TestPluginKeyNotPassedOn(t *testing.T) {
 	f.typed(t, "")
 }
 
-// While a line is typed and in select mode the key does nothing, and text that spells it is text.
-func TestPluginKeyDoesNothing(t *testing.T) {
-	for _, keys := range [][]string{{"/"}, {"v"}, {"S"}} {
-		m, _ := press(t, keyed(t), keys...)
-		view, asking := m.view, m.asking
-		if m = send(t, m, f2); m.pluginTab != "" || m.view != view || m.asking != asking {
-			t.Errorf("after %v the key gave view %d, plugin %q", keys, m.view, m.pluginTab)
-		}
-	}
+// Text that spells the key is text.
+func TestPluginKeyIsNotText(t *testing.T) {
 	m := keyed(t)
 	for _, msg := range []tea.KeyMsg{
 		{Type: tea.KeyRunes, Runes: []rune("f2")},
@@ -963,5 +956,120 @@ func TestPluginKeyShown(t *testing.T) {
 	m.plugins = []config.Plugin{{Name: "Watch", Command: "mytool", Key: "f2"}}
 	if got, want := bottom(m), "<ctrl-]> back to the board  <f2> Watch"; got != want {
 		t.Errorf("in a session the bottom line is %q, want %q", got, want)
+	}
+}
+
+// On a typed line the key shows the plugin entered, which gets the keys; pressed again the line is
+// back with its text and its cursor, and enter sends it where it was going.
+func TestPluginKeyFromATypedLine(t *testing.T) {
+	m, _ := press(t, keyed(t), "t")
+	renamed := m.renameID
+	m, _ = press(t, m, "!")
+	m = send(t, m, tea.KeyMsg{Type: tea.KeyLeft})
+	value, pos := m.input.Value(), m.input.Position()
+	m = send(t, m, f2)
+	if m.view != viewEmbed || m.pluginTab != "One" || m.asking != "" {
+		t.Fatalf("view %d, plugin %q, line %q", m.view, m.pluginTab, m.asking)
+	}
+	if m, _ = press(t, m, "x", "enter"); m.input.Value() != value || m.view != viewEmbed {
+		t.Fatalf("the keys reached the line: %q", m.input.Value())
+	}
+	m = send(t, m, f2)
+	if m.view != viewBoard || m.pluginTab != "" || m.asking != "title" || m.input.Value() != value || m.input.Position() != pos || m.renameID != renamed {
+		t.Fatalf("back: view %d, line %q %q at %d", m.view, m.asking, m.input.Value(), m.input.Position())
+	}
+	if m, cmd := press(t, m, "enter"); m.asking != "" || cmd == nil {
+		t.Errorf("enter did not send the line: %q", m.asking)
+	}
+}
+
+// From select mode, the detail and the schedules with a typed line, there and back finds them as
+// they were, also by way of another plugin.
+func TestPluginKeyPutsAside(t *testing.T) {
+	for name, keys := range map[string][]string{
+		"select": {"v", " ", "j", " "}, "detail": {"enter"}, "schedules": {"S", "n"}, "columns": {"C"},
+	} {
+		for _, way := range [][]tea.Msg{{f2, f2}, {f2, ctrlG, ctrlG, f2}} {
+			m, _ := press(t, keyed(t), keys...)
+			want := m
+			m = send(t, m, way[0])
+			if m.view != viewEmbed || m.pluginTab != "One" || m.asking != "" || m.selecting {
+				t.Fatalf("%s: view %d, plugin %q", name, m.view, m.pluginTab)
+			}
+			m = send(t, m, way[1:]...)
+			if m.view != want.view || m.asking != want.asking || m.selecting != want.selecting || len(m.ticked) != len(want.ticked) ||
+				m.detailID != want.detailID || m.pluginTab != "" || m.back != (origin{}) {
+				t.Errorf("%s, %d keys: view %d, line %q, %d ticks, plugin %q", name, len(way), m.view, m.asking, len(m.ticked), m.pluginTab)
+			}
+		}
+	}
+}
+
+// Left another way, a tab, a pick or the end of its command, the plugin does not come back to what
+// was put aside: that is closed, and no later key lands in it.
+func TestPluginKeyAsideClosedWhenLeft(t *testing.T) {
+	bracket := tea.KeyMsg{Type: tea.KeyCtrlCloseBracket}
+	for name, keys := range map[string][]string{"line": {"t"}, "select": {"v", " "}, "schedules": {"S", "n"}} {
+		for way, leave := range map[string]func(model) model{
+			"[": func(m model) model { m, _ = press(t, send(t, m, bracket), "["); return m },
+			"click": func(m model) model {
+				return pressOn(t, m, headerHeight, "All")
+			},
+			"pick": func(m model) model {
+				m.tasks[0].SeenAt = 1
+				m, _ = press(t, send(t, m, ctrlBackslash), "enter")
+				return m
+			},
+			"end": func(m model) model {
+				s := m.session
+				s.hangUp() // its end is heard once the command has left
+				leftAlone(t, s)
+				return send(t, m, embedEndMsg{s})
+			},
+		} {
+			m, _ := press(t, keyed(t), keys...)
+			value := m.input.Value()
+			m = leave(send(t, m, f2))
+			if m.view != viewBoard || m.pluginTab != "" || m.asking != "" || m.selecting || m.back != (origin{}) {
+				t.Errorf("%s left by %s: view %d, plugin %q, line %q, selecting %v", name, way, m.view, m.pluginTab, m.asking, m.selecting)
+			}
+			if m, _ = press(t, m, "z"); m.input.Value() != value {
+				t.Errorf("%s left by %s: a key landed in the line: %q", name, way, m.input.Value())
+			}
+		}
+	}
+}
+
+// A box that waits for a key, and the switcher, are closed first: the question is not answered.
+func TestPluginKeyClosesBoxes(t *testing.T) {
+	ran := false
+	for name, open := range map[string]func(model) model{
+		"help": func(m model) model { m, _ = press(t, m, "?"); return m },
+		"question": func(m model) model {
+			m.note("Park", "Park it?  y / n", func() tea.Cmd { ran = true; return nil })
+			return m
+		},
+		"wait":     func(m model) model { m.view = viewWaiting; return m },
+		"picker":   func(m model) model { m, _ = press(t, m, "m"); return m },
+		"switcher": func(m model) model { m, _ = press(t, m, "tab"); return m },
+	} {
+		m := send(t, open(keyed(t)), f2)
+		if m.view != viewEmbed || m.pluginTab != "One" || ran {
+			t.Errorf("%s: view %d, plugin %q, answered %v", name, m.view, m.pluginTab, ran)
+		}
+		if m = send(t, m, f2); m.view != viewBoard || m.pluginTab != "" {
+			t.Errorf("%s: back gave view %d", name, m.view)
+		}
+	}
+}
+
+// A plugin that cannot start puts back at once what it had put aside.
+func TestPluginKeyCannotStartOverALine(t *testing.T) {
+	m, _ := press(t, keyed(t), "t")
+	saved := shell
+	shell = filepath.Join(t.TempDir(), "gone")
+	t.Cleanup(func() { shell = saved })
+	if m = send(t, m, f2); m.view != viewBoard || m.asking != "title" || !m.noticeAlarm || m.back != (origin{}) {
+		t.Errorf("view %d, line %q, notice %q", m.view, m.asking, m.notice)
 	}
 }

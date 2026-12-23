@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -127,9 +128,7 @@ func (m model) recentKey(msg tea.KeyMsg) (_ model, _ tea.Cmd, took bool) {
 		return m, nil, false
 	}
 	m, cmd := m.closeBox()
-	if m.view != viewSwitch {
-		m.openSwitcher()
-	}
+	m.openSwitcher()
 	return m, cmd, true
 }
 
@@ -144,14 +143,23 @@ func (m *model) openSwitcher() {
 }
 
 // closeBox closes a box that waits for a key, the way escape does: the help, an answer, a y/n
-// question, the wait for an answer, or a picker.
+// question, the wait for an answer, a picker or the switcher.
 func (m model) closeBox() (model, tea.Cmd) {
-	switch m.view {
-	case viewNote, viewWaiting, viewPick, viewProfile:
+	var cmds []tea.Cmd
+	for range closeRounds {
+		if !slices.Contains([]view{viewNote, viewWaiting, viewPick, viewProfile, viewSwitch}, m.view) {
+			break
+		}
 		next, cmd := m.key(tea.KeyMsg{Type: tea.KeyEsc})
-		return next.(model), cmd
+		m, cmds = next.(model), append(cmds, cmd)
 	}
-	return m, nil
+	return m, tea.Batch(cmds...)
+}
+
+// settled is whether the board is on its table or a frame, with no view, input line or select mode
+// over it.
+func (m model) settled() bool {
+	return m.view == viewEmbed || m.view == viewBoard && m.asking == "" && !m.selecting
 }
 
 // closeToTable closes what is open, one escape at a time, until the board is on its table or a
@@ -159,7 +167,7 @@ func (m model) closeBox() (model, tea.Cmd) {
 func (m model) closeToTable() (model, tea.Cmd) {
 	var cmds []tea.Cmd
 	for range closeRounds {
-		if m.view == viewEmbed || m.view == viewBoard && m.asking == "" && !m.selecting {
+		if m.settled() {
 			break
 		}
 		next, cmd := m.key(tea.KeyMsg{Type: tea.KeyEsc})
