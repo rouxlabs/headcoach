@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +30,13 @@ type Plugin struct {
 	Graphics bool `toml:"graphics"`
 	// Enter gives the command the keys as soon as the board lands on its tab.
 	Enter bool `toml:"enter"`
+	// Key jumps to the plugin and back, f1 to f12 or ctrl- and a letter; empty for none.
+	Key string `toml:"key"`
 }
+
+// pluginKeys are the keys a plugin can have: not ctrl-c and ctrl-q, which quit the board, nor ctrl-h,
+// ctrl-i, ctrl-j and ctrl-m, which to a terminal are backspace, tab and enter.
+var pluginKeys = regexp.MustCompile(`^(f([1-9]|1[0-2])|ctrl-[abd-gk-ln-pr-z])$`)
 
 // Config holds every setting, with its default when the file does not set it.
 type Config struct {
@@ -221,7 +228,7 @@ func Load(path string) (*Config, error) {
 
 // checkPlugins refuses a plugin that cannot run, or whose tab would read as another one.
 func (c *Config) checkPlugins() error {
-	seen := map[string]bool{}
+	seen, keys := map[string]bool{}, map[string]string{}
 	for _, p := range c.Plugins {
 		switch {
 		case strings.TrimSpace(p.Name) == "":
@@ -232,8 +239,12 @@ func (c *Config) checkPlugins() error {
 			return fmt.Errorf("two plugins are named %q", p.Name)
 		case p.Name == "All" || c.HasProfile(p.Name):
 			return fmt.Errorf("plugin %q has the name of another tab", p.Name)
+		case p.Key != "" && !pluginKeys.MatchString(p.Key):
+			return fmt.Errorf("plugin %q cannot have the key %q: f1 to f12, or ctrl- and a letter other than c, q, h, i, j and m", p.Name, p.Key)
+		case p.Key != "" && keys[p.Key] != "":
+			return fmt.Errorf("plugins %q and %q have the same key %q", keys[p.Key], p.Name, p.Key)
 		}
-		seen[p.Name] = true
+		seen[p.Name], keys[p.Key] = true, p.Name
 	}
 	return nil
 }

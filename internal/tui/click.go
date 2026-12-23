@@ -9,7 +9,7 @@ import (
 )
 
 // click handles a left press on the board's own parts, on the table and in a frame: a tab of the tab
-// bar, a key the header shows, <ctrl-]> under a frame, and the inside of the frame of a plugin
+// bar, a key the header shows, <ctrl-]> or a plugin's key under a frame, and the inside of the frame of a plugin
 // watched. While a line is typed, a click does nothing.
 func (m model) click(x, y int) (tea.Model, tea.Cmd) {
 	if m.view != viewBoard && m.view != viewEmbed || m.asking != "" {
@@ -27,6 +27,9 @@ func (m model) click(x, y int) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if i, ok := m.jumpAt(x, y); ok {
+		return m.jumpPlugin(i)
+	}
 	if key, ok := m.keyAt(x, y); ok {
 		return m.update(key)
 	}
@@ -39,6 +42,26 @@ func (m model) tabAt(x int) (int, bool) {
 	for i, s := range spans {
 		if x >= s.from && x < s.to {
 			return i, true
+		}
+	}
+	return 0, false
+}
+
+// jumpAt is the plugin whose key is drawn at a cell, under a frame.
+func (m model) jumpAt(x, y int) (int, bool) {
+	if m.view != viewEmbed && !m.watching() || m.selecting {
+		return 0, false
+	}
+	lines := strings.Split(m.View(), "\n")
+	if y != len(lines)-1 {
+		return 0, false
+	}
+	line := escapes.ReplaceAllString(lines[y], "")
+	for _, h := range m.jumpHints() {
+		if at := strings.Index(line, h.key+h.label); at >= 0 {
+			if in := x - lipgloss.Width(line[:at]); in >= 0 && in < lipgloss.Width(h.key+h.label) {
+				return h.plugin, true
+			}
 		}
 	}
 	return 0, false

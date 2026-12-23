@@ -222,7 +222,7 @@ func TestLauncher(t *testing.T) {
 // Plugins keep the order of the file.
 func TestPlugins(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	body := "[[plugins]]\nname = \"Watch\"\ncommand = \"mytool\"\nstatus = \"mytool status\"\ngraphics = true\nenter = true\n[[plugins]]\nname = \"Top\"\ncommand = \"top\"\n"
+	body := "[[plugins]]\nname = \"Watch\"\ncommand = \"mytool\"\nstatus = \"mytool status\"\ngraphics = true\nenter = true\nkey = \"f2\"\n[[plugins]]\nname = \"Top\"\ncommand = \"top\"\nkey = \"ctrl-g\"\n"
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestPlugins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Plugin{{Name: "Watch", Command: "mytool", Status: "mytool status", Graphics: true, Enter: true}, {Name: "Top", Command: "top"}}
+	want := []Plugin{{Name: "Watch", Command: "mytool", Status: "mytool status", Graphics: true, Enter: true, Key: "f2"}, {Name: "Top", Command: "top", Key: "ctrl-g"}}
 	if !slices.Equal(cfg.Plugins, want) {
 		t.Errorf("plugins = %+v", cfg.Plugins)
 	}
@@ -246,7 +246,12 @@ func TestPluginErrors(t *testing.T) {
 		entry("Top", " "):                          "needs a command",
 		entry("All", "top"):                        "another tab",
 		entry("Top", "top") + entry("Top", "htop"): "two plugins",
-		entry("work", "top") + "[profiles]\nwork = \"claude\"\n": "another tab",
+		entry("work", "top") + "[profiles]\nwork = \"claude\"\n":                        "another tab",
+		entry("Top", "top") + "key = \"ctrl-c\"\n":                                      `"Top" cannot have the key`,
+		entry("Top", "top") + "key = \"ctrl-]\"\n":                                      `"Top" cannot have the key`,
+		entry("Top", "top") + "key = \"x\"\n":                                           `"Top" cannot have the key`,
+		entry("Top", "top") + "key = \"f13\"\n":                                         `"Top" cannot have the key`,
+		entry("Top", "top") + "key = \"f2\"\n" + entry("Git", "tig") + "key = \"f2\"\n": `"Top" and "Git" have the same key`,
 	} {
 		path := filepath.Join(t.TempDir(), "config.toml")
 		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {

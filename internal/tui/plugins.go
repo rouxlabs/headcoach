@@ -33,6 +33,14 @@ type pluginStatus struct {
 	reading bool   // a run is on its way: one at a time
 }
 
+// origin is where the board was when the key of a plugin took it there: a session in the frame, or
+// another plugin, watched or entered. The zero value is the table.
+type origin struct {
+	task    string
+	plugin  string
+	entered bool
+}
+
 type (
 	// statusPollMsg asks for the next run of the status commands.
 	statusPollMsg struct{}
@@ -92,6 +100,7 @@ func (m *model) leavePlugin() tea.Cmd {
 	i := m.pluginIndex(m.pluginTab)
 	m.session.focus(false) // syncFocus sees only what the frame shows
 	m.session, m.pluginTab = nil, ""
+	m.back = origin{} // the way back is good only while its plugin shows
 	if m.view == viewEmbed {
 		m.view = viewBoard
 	}
@@ -102,6 +111,71 @@ func (m *model) leavePlugin() tea.Cmd {
 		return nil
 	}
 	return m.readStatus(m.plugins[i])
+}
+
+// pluginKey takes the key of a plugin, on the table, on the tab of a plugin and in a session shown in
+// the frame; took is false for any other key, and where the key does nothing. Text is never the key.
+func (m model) pluginKey(msg tea.KeyMsg) (_ model, _ tea.Cmd, took bool) {
+	if msg.Type == tea.KeyRunes || msg.Paste || m.asking != "" || m.selecting || m.view != viewBoard && m.view != viewEmbed {
+		return m, nil, false
+	}
+	i := slices.IndexFunc(m.plugins, func(p config.Plugin) bool {
+		return p.Key != "" && strings.Replace(p.Key, "ctrl-", "ctrl+", 1) == msg.String()
+	})
+	if i < 0 {
+		return m, nil, false
+	}
+	m, cmd := m.jumpPlugin(i)
+	return m, cmd, true
+}
+
+// jumpPlugin does what the key of the plugin at i does: it shows the plugin entered, and from there
+// goes back to where the board was.
+func (m model) jumpPlugin(i int) (model, tea.Cmd) {
+	name := m.plugins[i].Name
+	if m.pluginTab == name {
+		if m.view != viewEmbed {
+			m.view = viewEmbed
+			return m, nil
+		}
+		return m.jumpBack()
+	}
+	var from origin
+	var left tea.Cmd
+	switch {
+	case m.pluginTab != "":
+		from = origin{plugin: m.pluginTab, entered: m.view == viewEmbed}
+	case m.view == viewEmbed: // a session: left as Ctrl-] leaves it
+		from.task = m.session.taskID
+		m.session.hangUp()
+		m, left = m.leaveEmbed()
+	}
+	cmd := m.goToTab(len(m.tabs()) + i)
+	if m.pluginTab == name { // else it could not start, and the board is on its table
+		m.view, m.back = viewEmbed, from
+	}
+	return m, tea.Batch(left, cmd)
+}
+
+// jumpBack leaves the plugin shown for where its key was pressed: another plugin, as it was there, a
+// session, entered again, or the table.
+func (m model) jumpBack() (model, tea.Cmd) {
+	from := m.back
+	if i := m.pluginIndex(from.plugin); i >= 0 {
+		cmd := m.goToTab(len(m.tabs()) + i)
+		if m.pluginTab == from.plugin {
+			m.view = viewBoard
+			if from.entered {
+				m.view = viewEmbed
+			}
+		}
+		return m, cmd
+	}
+	cmd := m.leavePlugin()
+	if t := m.taskByID(from.task); t != nil {
+		cmd = tea.Batch(cmd, m.attach(*t, false))
+	}
+	return m, cmd
 }
 
 // watchKey handles a key on the tab of a plugin being watched: there is no row to act on, so only

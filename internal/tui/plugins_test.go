@@ -13,6 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/rouxlabs/headcoach/internal/client"
 	"github.com/rouxlabs/headcoach/internal/config"
 )
 
@@ -766,5 +767,201 @@ func TestClickOnTheTabKeys(t *testing.T) {
 		if m.pluginTab != want || want == "" && m.tab != "home" {
 			t.Errorf("cell %d of <[ ]>: tab %q, plugin %q", in, m.tab, m.pluginTab)
 		}
+	}
+}
+
+// keyed is a board with a session on its table and two plugins with a key, One with f2 and Two with
+// ctrl-g.
+func keyed(t *testing.T) model {
+	t.Helper()
+	m := clickable(t)
+	m.tasks = append(m.tasks, task("emb00002", "running", 1))
+	m.rebuild()
+	m.plugins[0].Key, m.plugins[1].Key = "f2", "ctrl-g"
+	t.Cleanup(func() { endPlugins(m.running) })
+	return m
+}
+
+var (
+	f2    = tea.KeyMsg{Type: tea.KeyF2}
+	ctrlG = tea.KeyMsg{Type: tea.KeyCtrlG}
+)
+
+// From the table the key shows its plugin entered, and pressed again the table, on the same tab and
+// row. A tab reached with ] has nothing to go back to: the key enters it, then goes to the table.
+func TestPluginKeyFromTheTable(t *testing.T) {
+	m, _ := press(t, keyed(t), "]", "j")
+	cursor := m.cursor
+	m = send(t, m, f2)
+	if m.view != viewEmbed || m.pluginTab != "One" || m.session == nil {
+		t.Fatalf("view %d, plugin %q", m.view, m.pluginTab)
+	}
+	if m = send(t, m, f2); m.view != viewBoard || m.pluginTab != "" || m.session != nil || m.tab != "work" || m.cursor != cursor {
+		t.Fatalf("back: view %d, plugin %q, tab %q, row %d, want row %d", m.view, m.pluginTab, m.tab, m.cursor, cursor)
+	}
+	m, _ = press(t, m, "]", "]")
+	if !m.watching() || m.pluginTab != "One" {
+		t.Fatalf("view %d, plugin %q", m.view, m.pluginTab)
+	}
+	if m = send(t, m, f2); m.view != viewEmbed || m.pluginTab != "One" {
+		t.Fatalf("on its tab the key did not enter: view %d", m.view)
+	}
+	if m = send(t, m, f2); m.view != viewBoard || m.pluginTab != "" {
+		t.Errorf("view %d, plugin %q", m.view, m.pluginTab)
+	}
+}
+
+// The way back is forgotten once the tab of the plugin is left another way.
+func TestPluginKeyForgets(t *testing.T) {
+	m := send(t, keyed(t), ctrlG, f2)
+	m = send(t, m, tea.KeyMsg{Type: tea.KeyCtrlCloseBracket})
+	m, _ = press(t, m, "]", "[")
+	if m = send(t, m, f2, f2); m.view != viewBoard || m.pluginTab != "" {
+		t.Errorf("view %d, plugin %q", m.view, m.pluginTab)
+	}
+}
+
+// From another plugin the key goes there and back, entered or watched as it was.
+func TestPluginKeyBetweenPlugins(t *testing.T) {
+	m := send(t, keyed(t), f2)
+	one := m.session
+	if m = send(t, m, ctrlG); m.view != viewEmbed || m.pluginTab != "Two" {
+		t.Fatalf("view %d, plugin %q", m.view, m.pluginTab)
+	}
+	if m = send(t, m, ctrlG); m.view != viewEmbed || m.session != one {
+		t.Fatalf("back to One entered: view %d, plugin %q", m.view, m.pluginTab)
+	}
+	m = send(t, m, tea.KeyMsg{Type: tea.KeyCtrlCloseBracket})
+	if m = send(t, m, ctrlG, ctrlG); !m.watching() || m.session != one || one.hungUp.Load() {
+		t.Errorf("back to One watched: view %d, plugin %q", m.view, m.pluginTab)
+	}
+}
+
+// From a session in the frame the key hangs its client up and shows the plugin, and pressed again
+// asks to enter the session again; a task gone meanwhile leaves the table.
+func TestPluginKeyFromASession(t *testing.T) {
+	d := newDaemon(t)
+	for _, gone := range []bool{false, true} {
+		m := keyed(t)
+		m.client, m.embed = client.New(d.web.URL), true
+		m.tasks[0].Attach = []string{"/bin/sh", "-c", "sleep 30"}
+		m = send(t, m, embedMsg{taskID: "emb00001", argv: []string{"/bin/sh", "-c", "sleep 30"}})
+		s := m.session
+		if s == nil || m.view != viewEmbed {
+			t.Fatal("the session is not in the frame")
+		}
+		t.Cleanup(s.hangUp)
+		m = send(t, m, f2)
+		if m.view != viewEmbed || m.pluginTab != "One" || !s.hungUp.Load() {
+			t.Fatalf("view %d, plugin %q, hung up %v", m.view, m.pluginTab, s.hungUp.Load())
+		}
+		if gone {
+			m.tasks = nil
+		}
+		next, cmd := m.Update(f2)
+		if m = next.(model); m.view != viewBoard || m.pluginTab != "" || m.session != nil {
+			t.Fatalf("back: view %d, plugin %q", m.view, m.pluginTab)
+		}
+		if gone != (cmd == nil) {
+			t.Fatalf("task gone %v: a command %v", gone, cmd != nil)
+		}
+		if !gone {
+			if msg, ok := cmd().(embedMsg); !ok || msg.taskID != "emb00001" {
+				t.Errorf("the session is not asked for again: %#v", msg)
+			}
+		}
+	}
+}
+
+// The board takes the key before the frame does, of a session and of a plugin; every other key still
+// goes to it.
+func TestPluginKeyNotPassedOn(t *testing.T) {
+	m, s, f := plugin(t)
+	m.plugins = append(m.plugins, config.Plugin{Name: "Two", Command: "sleep 30", Key: "f2"})
+	t.Cleanup(func() { endPlugins(m.running) })
+	m, _ = press(t, m, "a")
+	m = send(t, m, tea.KeyMsg{Type: tea.KeyCtrlG})
+	f.typed(t, "\a")
+	if m = send(t, m, f2); m.pluginTab != "Two" {
+		t.Fatalf("plugin %q", m.pluginTab)
+	}
+	if m = send(t, m, f2); m.session != s {
+		t.Fatalf("plugin %q", m.pluginTab)
+	}
+	m, _ = press(t, m, "x")
+	f.typed(t, "x")
+
+	m, _, f = embeddedModel(t, 100, 24)
+	m.plugins = []config.Plugin{{Name: "Watch", Command: "sleep 30", Key: "ctrl-g"}}
+	m.running = map[string]*embedded{}
+	t.Cleanup(func() { endPlugins(m.running) })
+	m, _ = press(t, m, "x")
+	f.typed(t, "x")
+	if m = send(t, m, ctrlG); m.pluginTab != "Watch" || m.view != viewEmbed {
+		t.Fatalf("view %d, plugin %q", m.view, m.pluginTab)
+	}
+	f.typed(t, "")
+}
+
+// While a line is typed and in select mode the key does nothing, and text that spells it is text.
+func TestPluginKeyDoesNothing(t *testing.T) {
+	for _, keys := range [][]string{{"/"}, {"v"}, {"S"}} {
+		m, _ := press(t, keyed(t), keys...)
+		view, asking := m.view, m.asking
+		if m = send(t, m, f2); m.pluginTab != "" || m.view != view || m.asking != asking {
+			t.Errorf("after %v the key gave view %d, plugin %q", keys, m.view, m.pluginTab)
+		}
+	}
+	m := keyed(t)
+	for _, msg := range []tea.KeyMsg{
+		{Type: tea.KeyRunes, Runes: []rune("f2")},
+		{Type: tea.KeyF2, Paste: true},
+	} {
+		if m = send(t, m, msg); m.pluginTab != "" {
+			t.Errorf("%#v went to the plugin", msg)
+		}
+	}
+}
+
+// A plugin that cannot start leaves the board on its table, with nothing to go back to.
+func TestPluginKeyCannotStart(t *testing.T) {
+	m := keyed(t)
+	saved := shell
+	shell = filepath.Join(t.TempDir(), "gone")
+	t.Cleanup(func() { shell = saved })
+	if m = send(t, m, f2); m.view != viewBoard || m.pluginTab != "" || !m.noticeAlarm || m.back != (origin{}) {
+		t.Errorf("view %d, plugin %q, notice %q", m.view, m.pluginTab, m.notice)
+	}
+}
+
+// The tab shows the key, and the line under a frame says what it does; a click on it presses it.
+func TestPluginKeyShown(t *testing.T) {
+	m := keyed(t)
+	if bar := text(m.tabCells()); !strings.Contains(bar, " One <f2>   Two <ctrl-g> ") {
+		t.Errorf("the tab line is %q", bar)
+	}
+	bottom := func(m model) string {
+		lines := strings.Split(m.View(), "\n")
+		return strings.TrimSpace(plainText(lines[len(lines)-1]))
+	}
+	m = send(t, m, f2)
+	if got, want := bottom(m), "<ctrl-]> board keys  <f2> back  <ctrl-g> Two"; got != want {
+		t.Errorf("entered, the bottom line is %q, want %q", got, want)
+	}
+	m = pressOn(t, m, 23, "<ctrl-g> Two")
+	if m.pluginTab != "Two" || m.view != viewEmbed {
+		t.Fatalf("a click gave view %d, plugin %q", m.view, m.pluginTab)
+	}
+	m = send(t, m, tea.KeyMsg{Type: tea.KeyCtrlCloseBracket})
+	if got, want := bottom(m), "<a> enter  <[ ]> tabs  <f2> One  <ctrl-g> Two"; got != want {
+		t.Errorf("watched, the bottom line is %q, want %q", got, want)
+	}
+	if m = pressOn(t, m, 23, "<f2> One"); m.pluginTab != "One" || m.view != viewEmbed {
+		t.Errorf("a click while watched gave view %d, plugin %q", m.view, m.pluginTab)
+	}
+	m, _, _ = embeddedModel(t, 140, 24)
+	m.plugins = []config.Plugin{{Name: "Watch", Command: "mytool", Key: "f2"}}
+	if got, want := bottom(m), "<ctrl-]> back to the board  <f2> Watch"; got != want {
+		t.Errorf("in a session the bottom line is %q, want %q", got, want)
 	}
 }

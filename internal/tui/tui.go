@@ -143,6 +143,7 @@ type model struct {
 	// leaves by itself, or the board ends. A plugin shown is in session too.
 	running map[string]*embedded
 	status  map[string]pluginStatus // by the name of the plugin
+	back    origin                  // where the key of the plugin shown goes back to
 	newDir  string                  // the folder of the task being created
 	// newProfile is the profile of the task being created; empty means the daemon's default.
 	newProfile  string
@@ -644,7 +645,7 @@ func (m model) tabBar() ([]cell, []tabSpan) {
 	running := m.pluginTab
 	cells := []cell{c(" ", plain)}
 	column := 1 // where the next tab starts
-	add := func(name string, lit bool, status pluginStatus) {
+	add := func(name string, lit bool, status pluginStatus, key string) {
 		style, said := dim, accent
 		if lit {
 			style, said = accent.Reverse(true), accent.Reverse(true)
@@ -657,6 +658,13 @@ func (m model) tabBar() ([]cell, []tabSpan) {
 		cells = append(cells, c(" "+name, style))
 		if text != "" {
 			cells = append(cells, c(" "+text, said))
+		}
+		if key != "" {
+			faint := dim
+			if lit {
+				faint = style // a dim patch would break the light of the tab
+			}
+			cells = append(cells, c(" <"+key+">", faint))
 		}
 		cells = append(cells, c(" ", style))
 		from := column
@@ -672,10 +680,10 @@ func (m model) tabBar() ([]cell, []tabSpan) {
 		if name == "" {
 			name = "All"
 		}
-		add(name, running == "" && tab == m.tab, pluginStatus{})
+		add(name, running == "" && tab == m.tab, pluginStatus{}, "")
 	}
 	for _, p := range m.plugins {
-		add(p.Name, p.Name == running, m.status[p.Name])
+		add(p.Name, p.Name == running, m.status[p.Name], p.Key)
 	}
 	switch {
 	case running != "" && m.view == viewEmbed:
@@ -1075,6 +1083,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m, cmd, took := m.pluginUpdate(msg); took {
 		return m, cmd
+	}
+	if key, ok := msg.(tea.KeyMsg); ok { // before the frame gets it
+		if m, cmd, took := m.pluginKey(key); took {
+			return m, cmd
+		}
 	}
 	if m, cmd, took := m.embedUpdate(msg); took {
 		return m, cmd

@@ -78,7 +78,9 @@ v               select: space ticks the task under the cursor, then x deletes, m
                 profile, each with the tasks above and below its own; then one tab per [[plugins]]
                 of the config, whose command draws live in the board's frame: a or enter goes
                 in, or with enter = true landing on the tab does, and every key then goes to it
-                until ctrl-] gives the keys back to the board;
+                until ctrl-] gives the keys back to the board; a plugin with key = "f2" has a key
+                of its own, shown on its tab: on the table, a plugin's tab or a session in the
+                frame it enters the plugin, and in the plugin it goes back to where you were;
                 the command starts at the first visit, runs on when the tab is left, starts
                 again when it has left by itself, and ends with the board; the tab
                 shows what the plugin's status command prints

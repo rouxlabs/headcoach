@@ -636,6 +636,29 @@ func (m model) wayOut() string {
 	return " back to the board"
 }
 
+// jumpHint is a key of a plugin as the bottom line of a frame shows it, and what it does there.
+type jumpHint struct {
+	plugin     int // its place among the plugins
+	key, label string
+}
+
+// jumpHints are the keys of the plugins under a frame: each goes to its plugin, and that of the plugin
+// entered goes back.
+func (m model) jumpHints() []jumpHint {
+	var out []jumpHint
+	for i, p := range m.plugins {
+		if p.Key == "" {
+			continue
+		}
+		label := p.Name
+		if p.Name == m.pluginTab && m.view == viewEmbed {
+			label = "back"
+		}
+		out = append(out, jumpHint{i, "<" + p.Key + ">", " " + label})
+	}
+	return out
+}
+
 // embedView draws the header, the session or the plugin in the board's frame, and the bottom line.
 // A plugin keeps the tabs of the board between the header and the frame; its border is dim while it
 // is only watched.
@@ -662,6 +685,9 @@ func (m model) embedView() string {
 		}
 		title = []cell{c("session", stateStyles["parked"].Bold(true)), c("(", plain), c(name, stateStyles["review"]), c(")", plain)}
 		lines = append(m.headerWith(m.sessionFacts()), "")
+	}
+	for _, h := range m.jumpHints() {
+		bottom = append(bottom, c("  "+h.key, stateStyles["running"]), c(h.label, dim))
 	}
 	lines = append(lines, sessionBox(border, title, footer, screen, m.width)...)
 	lines = append(lines, plain.MaxWidth(m.width).Render(m.withMusic(" "+render(bottom))))
