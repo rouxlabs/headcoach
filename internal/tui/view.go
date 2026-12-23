@@ -50,8 +50,9 @@ g / G           go to the top or the bottom; pgup / pgdn move a page
 a               attach: enter the session in this terminal, Ctrl-] comes back; a sub-agent enters
                 its main session; with embed = true the session shows inside the board's frame
 tab             recent tasks: the last 10 you entered, the latest first; tab moves, enter, a or the
-                number enters one; inside a session of the board's tmux, Ctrl-\ opens them too, and
-                Ctrl-^ goes straight back to the last one
+                number enters one; Ctrl-\ opens them in every view, a session or a plugin in the
+                frame included, where the board takes the key; in a session that has the whole
+                terminal it opens them in a box of tmux, and Ctrl-^ goes straight back to the last one
 enter           open the task: metadata, history, session log
 tab             in an open task: pick in turn the ids of the tasks it names, shift+tab goes back,
                 enter opens the one picked, escape stops; with mouse = true in the config, a click
@@ -75,7 +76,16 @@ v               select: space ticks the task under the cursor, then x deletes, m
 /               fuzzy filter by title, repo or task id, the cursor on the best fit: "hcfz" finds
                 "headcoach fuzzy"; the arrows move the cursor as you type, escape clears
 [ / ]           previous or next tab, with two profiles or more in the config: All, then one per
-                profile, each with the tasks above and below its own
+                profile, each with the tasks above and below its own; then one tab per [[plugins]]
+                of the config, whose command draws live in the board's frame: a or enter goes
+                in, or with enter = true landing on the tab does, and every key then goes to it
+                until ctrl-] gives the keys back to the board; a plugin with key = "f2" has a key
+                of its own, shown on its tab: in every view of the board, a session in the frame
+                and a line you are typing included, it enters the plugin, where the board takes
+                the key, and in the plugin it goes back to where you were;
+                the command starts at the first visit, runs on when the tab is left, starts
+                again when it has left by itself, and ends with the board; the tab
+                shows what the plugin's status command prints
 :               command line: update, restart, columns, help, q
 u               update: install the latest release, after its notes and a yes; the board reloads itself
 o               order: by state, by idle time, by cost, by tokens used, by context size
@@ -90,6 +100,8 @@ w               coordinator view: the tasks this one drives, or its parent drive
 C               columns: show, hide and reorder the columns of the board, kept after a restart
 < = >           previous track, play or pause, next track of Spotify, with spotify = true in the config;
                 the bottom line shows the track, and with mouse = true its buttons ◀◀ ▮▮ ▶▶ take a click
+click           with mouse = true: a tab goes to it, a key the header shows presses it, and
+                <ctrl-]> under a frame does what the key does
 ?               this help
 Q               quit (q or escape closes a view)`
 )
@@ -122,6 +134,13 @@ type hint struct{ key, does string }
 // embedHintKeys are the keys of the header while a session is shown in the frame: every other key
 // goes to the session.
 var embedHintKeys = [][]hint{{{"ctrl-]", " back to the board"}}} // the key fills its 8 cells: the space parts them
+
+// watchHintKeys are the keys of the header on the tab of a plugin being watched, and enteredHintKeys
+// once it is entered.
+var (
+	watchHintKeys   = [][]hint{{{"a", "enter"}, {"[ ]", "tabs"}, {"?", "help"}, {"Q", "quit"}}}
+	enteredHintKeys = [][]hint{{{"ctrl-]", " board keys"}}}
+)
 
 // hintKeys are the keys shown in the header, k9s style, in columns. The full list is behind ?.
 var hintKeys = [][]hint{
@@ -520,6 +539,27 @@ func tableLines(columns []column, widths []int, rows [][]cell, cursor, width int
 // the logo on the right. Hints and logo give way on a narrow terminal.
 func (m model) header() []string { return m.headerWith(nil) }
 
+// hints are the keys the header shows in this view, in columns.
+func (m model) hints() [][]hint {
+	switch {
+	case m.view == viewBoard && m.selecting:
+		return selectHintKeys
+	case m.view == viewSchedules:
+		return scheduleHintKeys
+	case m.view == viewReview:
+		return reviewHintKeys
+	case m.view == viewColumns:
+		return columnsHintKeys
+	case m.view == viewEmbed && m.pluginTab != "":
+		return enteredHintKeys
+	case m.view == viewEmbed:
+		return embedHintKeys
+	case m.view == viewBoard && m.pluginTab != "":
+		return watchHintKeys
+	}
+	return hintKeys
+}
+
 // headerWith is the header with lines of its own in place of the key hints and the usage panel, such
 // as the facts of an embedded session. They show where the hints would, on a terminal wide enough.
 func (m model) headerWith(extra []string) []string {
@@ -554,19 +594,7 @@ func (m model) headerWith(extra []string) []string {
 	}
 	key := stateStyles["running"]
 	var out []string
-	hints := hintKeys
-	switch {
-	case m.view == viewBoard && m.selecting:
-		hints = selectHintKeys
-	case m.view == viewSchedules:
-		hints = scheduleHintKeys
-	case m.view == viewReview:
-		hints = reviewHintKeys
-	case m.view == viewColumns:
-		hints = columnsHintKeys
-	case m.view == viewEmbed:
-		hints = embedHintKeys
-	}
+	hints := m.hints()
 	// One account gets a panel like Claude Code's /status right of the hints, when it has the room;
 	// the 5h and 7d rows of the left column then give way to it.
 	// It is placed after the hints of the board in every view, so it shows at the same widths in all.

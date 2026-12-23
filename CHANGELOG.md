@@ -6,11 +6,17 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ### Added
 
+- `[[plugins]]` in the config, each with a `name` and a `command`, adds tabs to the terminal board: a tab draws its command live inside the board's frame while `[` and `]` still switch tabs, `a` or `enter` enters it, and `Ctrl-]` gives the keys back to the board; the command starts at the first visit of its tab, runs on when the tab is left, starts again when it has left by itself, and ends with the board; an optional `status` command shows its first line on the tab
+- `graphics = true` in a `[[plugins]]` entry passes the images its command draws with the kitty graphics protocol on to your terminal, such as kitty; the command finds `HC_GRAPHICS=kitty` in its environment; in tmux, set `allow-passthrough on`
+- `enter = true` in a `[[plugins]]` entry enters the plugin as soon as the board lands on its tab, without `a`; press `Ctrl-]` before `[` or `]` to walk on
+- `key = "f2"` in a `[[plugins]]` entry gives the plugin a key that enters it from every view of the board, a session in the frame, another plugin and a line you are typing included, and goes back to where you were when pressed again
+- with `mouse = true`, a click on a tab of the terminal board goes to it, a click on a key the header shows presses it, and a click on `<ctrl-]>` under a frame acts as the key
 - `embed = true` in the config shows the session `a` enters inside the terminal board's frame, under the header and above the bottom line, instead of handing it the whole terminal; the header shows the session's task, profile, repo and branch, Claude Code's status line and mode line move into the frame's borders, and `Ctrl-]` comes back to the board
 
 ### Changed
 
 - `tab` and `Ctrl-\` on the terminal board open the recent tasks in a box over the board, the size of the popup a session opens them in, instead of on a blank screen
+- `Ctrl-\` opens the recent tasks in every view of the terminal board: over a session or a plugin in the frame, which no longer get the key, over the help, a question, the detail of a task or a line you are typing; a box that waits for a key is closed first
 
 ## [1.6.0] - 2026-12-22
 

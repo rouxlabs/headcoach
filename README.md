@@ -35,7 +35,7 @@ The same board in the browser:
 - a session or a sub-agent that loads a persona skill, such as `/reviewer`, shows it in the PERSONA column
 - the top of the board shows how much of your 5 hour and 7 day limits is used, see [Limits and cost](#limits-and-cost)
 - you enter a session with one key, leave it with another, and it keeps running
-- you go back to a session you were in lately with `tab` on the board, or `Ctrl-\` from inside a session of the board's tmux, and straight to the last one with `Ctrl-^`, the way `Ctrl-Tab` goes back to a browser tab
+- you go back to a session you were in lately with `tab` on the board, or `Ctrl-\` from any view of it and from inside a session of the board's tmux, and straight to the last one with `Ctrl-^`, the way `Ctrl-Tab` goes back to a browser tab
 - you ask a question about a session without interrupting it
 - you pin a task to the top of the board, with its sub-agents and the tasks it drives, whatever the order
 - a task can carry a timer, and closes itself when it runs out
@@ -81,7 +81,7 @@ Then:
 |---|---|
 | `j` `k`, arrows | move the cursor; `g` `G` go to the top or the bottom, `pgup` `pgdn` move a page |
 | `a` | enter the session, `Ctrl-]` comes back; on a sub-agent, its main session; with `embed = true` the session shows inside the board's frame |
-| `tab` | recent tasks, in a box over the board: the last 10 you entered, the latest first; `tab` moves, `enter`, `a` or the number enters one, see [Recent tasks](#recent-tasks) |
+| `tab` `ctrl-\` | recent tasks, in a box over the board: the last 10 you entered, the latest first; `tab` moves, `enter`, `a` or the number enters one, see [Recent tasks](#recent-tasks) |
 | `enter` | open the session: details, history, log |
 | `tab` | in an open session, pick in turn the ids of the tasks it names, such as those a coordinator created, Done ones too: `enter` opens the one picked, `shift+tab` goes back, `esc` stops; with `mouse = true`, a click opens one |
 | `q` | ask about the session without touching it |
@@ -99,7 +99,7 @@ Then:
 | `m` | move to another state |
 | `o` | order by state, idle time, cost, tokens or context |
 | `P` | pin to the top, in any order, with its sub-agents and the tasks it drives, its title marked ▲; a second pin goes under the first, and a task under a parent goes first among its parent's tasks; `P` again unpins; a pin stays until you take it off, in Done too |
-| `[` `]` | previous or next tab: `All`, then one per profile, see [Profile tabs](#profile-tabs) |
+| `[` `]` | previous or next tab: `All`, then one per profile, see [Profile tabs](#profile-tabs), then one per `[[plugins]]` entry, see [Configuration](#configuration) |
 | `/` | fuzzy filter by title, repo or task id: `hcfz` finds "headcoach fuzzy", the cursor goes to the best fit, the arrows move it as you type |
 | `:` | command line: `update` installs the latest release, `restart` restarts the daemon, `columns` opens the columns, `help`, `q` |
 | `u` | update: install the latest release, after its notes and a yes |
@@ -208,7 +208,8 @@ Then:
 - the board notes when you enter a task: `a`, `hc attach`, the phone, or Go to terminal on the web board
 - `tab` on the board opens the last 10 tasks you entered, the latest first, in a box over the board
 - `tab`, `j` or the arrows move, `enter`, `a` or the number of the row, `1` to `9` then `0`, enters one, `esc` closes
-- inside a session of the board's tmux, `Ctrl-\` opens the same list in a box over the session, the cursor on the task you were in before; it needs tmux 3.2 or later
+- on the terminal board `Ctrl-\` opens the list in every view, over a session or a plugin in the frame too, which then no longer get the key; `esc` goes back to what was there, a line you were typing included, and a pick closes it
+- inside a session of the board's tmux that has the whole terminal, `Ctrl-\` opens the same list in a box over the session, the cursor on the task you were in before; it needs tmux 3.2 or later
 - `Ctrl-^`, `Ctrl-6` in most terminals, goes straight back to the task you were in before, without the list; pressed again, it comes back
 - `Ctrl-Tab` does the same as `Ctrl-^`, in a terminal that tells it from `Tab`
 - either leaves the session for that one, wherever it runs; `Ctrl-]` still comes back to where you came from
@@ -412,9 +413,13 @@ Then:
 - `workdir = "~/code"` makes `hc new -C myidea` mean `~/code/myidea`
 - `done_hide_after = "12h"` hides a task that has been in Done that long, as `h` does; `0` never does; a pinned task, or one you showed again with `h`, stays
 - `tracked = ["work"]` shows `untracked` on the tasks of those profiles that do not say what drives them, see [What drives a task](#what-drives-a-task)
-- `mouse = true` lets a click on a task id in an open session open that task; the board then takes the mouse, so Option-drag on macOS or Shift-drag elsewhere selects text
+- `mouse = true` lets a click on a task id in an open session open that task, and a click on the board do what it lands on: a tab of the tab bar goes to it, a key the header shows, such as `<a>`, presses it, and `<ctrl-]>` under a frame acts as `Ctrl-]`; the board then takes the mouse, so Option-drag on macOS or Shift-drag elsewhere selects text
 - `spotify = true` shows the track Spotify plays at the bottom right of the board, with an equalizer that moves while it plays: `<` goes to the previous track, `=` plays or pauses, `>` goes to the next; macOS asks once to let your terminal control Spotify, Linux needs `playerctl`; with `mouse = true`, the buttons `◀◀ ▮▮ ▶▶` at the end of the line take a click
 - `embed = true` shows the session `a` enters inside the terminal board's frame, with the header and the bottom line still in sight, instead of handing it the whole terminal; the header shows the session's task, profile, user@host, repo, branch and folder in place of the board's keys, Claude Code's status line moves to the frame's top border and its mode line to the bottom one, so the frame ends on the input box; `Ctrl-]` comes back; with `mouse = true`, a click inside the frame goes to the session, the rest to the board; a session of neither tmux nor Herdr still takes the whole terminal
+- a `[[plugins]]` entry, a `name` and a `command` such as `name = "Watch"` and `command = "mytool"`, adds a tab to the terminal board, after the profiles; on it the command runs and draws live inside the board's frame, in one of two modes: watched, the board has the keys, `[` and `]` switch tabs; `a` or `enter`, or a click in the frame with `mouse = true`, enters it, every key then goes to the command, and `Ctrl-]` gives the keys back to the board; the command starts at the first visit of its tab, runs on when the tab is left, starts again when it has left by itself, and ends with the board; `embed` is not needed; an optional `status` command, such as `status = "mytool status"`, runs at the start, every 30 seconds and when the tab is left, and its first line shows on the tab after the name, `?` when it fails; keep the token of a service out of the config file, and have these commands read it from the environment or a keychain
+- `enter = true` in a `[[plugins]]` entry enters the plugin as soon as `[`, `]` or a click lands on its tab: the keys are the command's at once, with no `a`; the cost is that `[` and `]` no longer walk past that tab, so press `Ctrl-]` first to give the keys back to the board, and `a` enters again
+- `key = "f2"` in a `[[plugins]]` entry gives the plugin a key of its own, `f1` to `f12`, or `ctrl-` and a letter other than `c`, `q`, `h`, `i`, `j` and `m`, each plugin its own; in every view of the board it goes to the plugin and enters it, and pressed there again it goes back to where you were: the session, the other plugin, the table, the detail of a task, or the line you were typing, with its text; a box that waits for a key, such as the help or a question, is closed first; the tab and the line under a frame show it, and with `mouse = true` a click on that line presses it; leave the plugin another way, such as by a click on a tab, and the line or select mode you came from is closed; in a session that has the whole terminal the board sees no key, so it does nothing there; a `ctrl-` key is taken away from the session in the frame and from another plugin, which no longer get it
+- `graphics = true` in a `[[plugins]]` entry passes the images its command draws with the [kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) on to your terminal, which has to speak it and draw its Unicode placeholders, as kitty does; in tmux it needs `set -g allow-passthrough on`, which passes a picture on only while the board's pane is in sight, or `all`, which always does; the command finds `HC_GRAPHICS=kitty` in its environment; only graphics sequences with `q=2`, each piece of an image included, and the data in the sequence itself (no `t`, or `t=d`) pass, and one that shows a picture, `a=T` or `a=p`, only with `U=1`, so a command draws with placeholder cells; the plugins with the key share the terminal's image ids
 - a `--dir` folder that does not exist yet is created after a y/n prompt
 
 ## Uninstall

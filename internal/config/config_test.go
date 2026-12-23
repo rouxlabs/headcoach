@@ -1,9 +1,11 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -214,5 +216,49 @@ func TestLauncher(t *testing.T) {
 	cfg := &Config{Profiles: []Profile{{"team", "claude-team"}, {"personal", "claude-personal"}}}
 	if cfg.Launcher("personal") != "claude-personal" || cfg.Launcher("gone") != "claude-team" || (&Config{}).Launcher("x") != "claude" {
 		t.Error("the launcher of a profile is wrong")
+	}
+}
+
+// Plugins keep the order of the file.
+func TestPlugins(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := "[[plugins]]\nname = \"Watch\"\ncommand = \"mytool\"\nstatus = \"mytool status\"\ngraphics = true\nenter = true\nkey = \"f2\"\n[[plugins]]\nname = \"Top\"\ncommand = \"top\"\nkey = \"ctrl-g\"\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Plugin{{Name: "Watch", Command: "mytool", Status: "mytool status", Graphics: true, Enter: true, Key: "f2"}, {Name: "Top", Command: "top", Key: "ctrl-g"}}
+	if !slices.Equal(cfg.Plugins, want) {
+		t.Errorf("plugins = %+v", cfg.Plugins)
+	}
+}
+
+// A plugin that cannot run, or whose tab would read as another one, is refused.
+func TestPluginErrors(t *testing.T) {
+	entry := func(name, command string) string {
+		return fmt.Sprintf("[[plugins]]\nname = %q\ncommand = %q\n", name, command)
+	}
+	for body, want := range map[string]string{
+		entry("", "top"):                           "needs a name",
+		entry("Top", " "):                          "needs a command",
+		entry("All", "top"):                        "another tab",
+		entry("Top", "top") + entry("Top", "htop"): "two plugins",
+		entry("work", "top") + "[profiles]\nwork = \"claude\"\n":                        "another tab",
+		entry("Top", "top") + "key = \"ctrl-c\"\n":                                      `"Top" cannot have the key`,
+		entry("Top", "top") + "key = \"ctrl-]\"\n":                                      `"Top" cannot have the key`,
+		entry("Top", "top") + "key = \"x\"\n":                                           `"Top" cannot have the key`,
+		entry("Top", "top") + "key = \"f13\"\n":                                         `"Top" cannot have the key`,
+		entry("Top", "top") + "key = \"f2\"\n" + entry("Git", "tig") + "key = \"f2\"\n": `"Top" and "Git" have the same key`,
+	} {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: error %v, want one with %q", body, err, want)
+		}
 	}
 }

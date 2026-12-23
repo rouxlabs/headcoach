@@ -50,7 +50,9 @@ theme = "terminal"
 # "12h" or "90m", or 0 to keep them all in sight. A pinned task, or one you show again with h, stays.
 # done_hide_after = "12h"
 
-# The terminal board takes the mouse: a click on a task id in the detail of a task opens that task.
+# The terminal board takes the mouse: a click on a task id in the detail of a task opens that task,
+# one on a tab goes to it, one on a key the header shows presses it, and one on <ctrl-]> under a
+# frame acts as the key.
 # Your terminal no longer selects text with a plain drag then: hold Option on macOS, Shift elsewhere.
 # Without it, tab picks the task ids in turn and enter opens one.
 mouse = false
@@ -77,3 +79,30 @@ embed = false
 #   team = "CLAUDE_CONFIG_DIR=~/.claude-team claude"
 [profiles]
 default = "claude"
+
+# A plugin is a tab of the terminal board that runs a command in the board's frame, after the tabs of
+# the profiles: the tab draws the command live while [ and ] still switch tabs, a or enter goes in,
+# every key then goes to the command, and Ctrl-] gives the keys back to the board. The command starts
+# at the first visit of its tab, runs on when the tab is left, starts again when it has left by
+# itself, and ends with the board. Each needs a name, unlike the other tabs', and a command, which
+# /bin/sh runs.
+# Keep these tables at the end of the file: a key written under one belongs to it.
+# The status, optional, is a command whose first line shows on the tab after the name, such as
+# "3 new": it runs at the start, every 30 seconds and when the tab is left. Keep the token of a
+# service out of this file: have the commands read it from the environment or a keychain.
+# enter = true gives the command the keys as soon as you land on its tab, without a: [ and ] then
+# go to the command too, so press Ctrl-] first to walk on.
+# key gives the plugin a key of its own, f1 to f12 or ctrl- and a letter other than c, q, h, i, j
+# and m: on the table, a plugin's tab or a session in the frame it enters the plugin, and in the
+# plugin it goes back to where you were. A ctrl- key is taken away from the session in the frame.
+# graphics = true passes the images the command draws with the kitty graphics protocol on to your
+# terminal, which has to speak it, as kitty does. The command finds HC_GRAPHICS=kitty in its
+# environment. In tmux, allow-passthrough on passes a picture on only while the board's pane is in
+# sight, all always does. The plugins with the key share the image ids.
+# [[plugins]]
+# name = "Watch"
+# command = "mytool"
+# status = "mytool status"
+# graphics = true
+# enter = true
+# key = "f2"

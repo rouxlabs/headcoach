@@ -133,7 +133,18 @@ type model struct {
 	height   int
 	workdir  string   // the folder a bare name typed into "New task" resolves under
 	profiles []string // the configured profiles, in the order of the config file
-	newDir   string   // the folder of the task being created
+	// plugins are the tabs that run a command of the config, after those of the profiles.
+	plugins []config.Plugin
+	term    *terminal // nil unless a plugin passes images on
+	// pluginTab is the plugin whose tab the board is on, empty on a task tab. Its command runs in
+	// session, watched while the view is the board's and entered while it is viewEmbed.
+	pluginTab string
+	// running are the plugins whose command runs, by name: from the first visit of its tab until it
+	// leaves by itself, or the board ends. A plugin shown is in session too.
+	running map[string]*embedded
+	status  map[string]pluginStatus // by the name of the plugin
+	back    origin                  // where the key of the plugin shown goes back to
+	newDir  string                  // the folder of the task being created
 	// newProfile is the profile of the task being created; empty means the daemon's default.
 	newProfile  string
 	pickProfile int    // the cursor of the profile picker
@@ -217,7 +228,8 @@ type model struct {
 	mouseOn     bool // the board takes the mouse: a click on a link of the detail opens it
 	tracking    bool // the config tracks a profile: the KIND column shows by default
 
-	sw switcher // the switcher of recent tasks
+	sw         switcher // the switcher of recent tasks
+	switchBack view     // the view the switcher was opened from, which it draws over and closes to
 
 	pickTask  api.Task
 	pickBatch bool // the picker moves the ticked tasks of select mode, not pickTask
@@ -241,6 +253,7 @@ type model struct {
 	// embed draws an attached session inside the board's frame instead of handing it the terminal.
 	embed   bool
 	session *embedded // the session drawn in the frame, while view is viewEmbed
+	blurred bool      // the terminal does not have the focus
 	asked   int       // counts the questions, so that a late answer to an abandoned one is dropped
 }
 
@@ -249,13 +262,16 @@ func newModel(c *client.Client) model {
 	input.Prompt = "> "
 	input.CharLimit = 0
 	return model{client: c, order: "state", input: input, width: 120, height: 30, detail: viewport.New(120, 28),
-		layout: defaultLayout(false)}
+		layout: defaultLayout(false), running: map[string]*embedded{}}
 }
 
 func (m model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.poll(), tick(), m.takeMouse()}
 	if m.player != nil {
 		cmds = append(cmds, func() tea.Msg { return trackPollMsg{} })
+	}
+	if slices.ContainsFunc(m.plugins, func(p config.Plugin) bool { return p.Status != "" }) {
+		cmds = append(cmds, func() tea.Msg { return statusPollMsg{} })
 	}
 	switch m.view { // a view a reload put back loads at once, not at the next tick
 	case viewDetail:
@@ -331,7 +347,7 @@ func (m model) question(taskID, text string) tea.Cmd {
 // attach hands the terminal to the session, the way k9s drops you into a shell. Leaving it comes
 // back here. fromAgent is set when a sub-agent's row was entered.
 func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
-	c, embed := m.client, m.embed
+	c, embed, term := m.client, m.embed, m.term
 	return func() tea.Msg {
 		command, err := c.Enter(t)
 		if err != nil {
@@ -355,6 +371,7 @@ func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
 		}
 		if len(command) > 0 && t.Tmux == "herdr" {
 			attach := herdr.NewAttach(command)
+			term.handOver()
 			return tea.Exec(attach, func(err error) tea.Msg { return attachedMsg{taskID: t.ID, err: err} })()
 		}
 		environ := tmux.AttachEnv()
@@ -367,6 +384,9 @@ func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
 		}
 		cmd := exec.Command(command[0], command[1:]...)
 		cmd.Env = environ
+		// The terminal itself: bubbletea would give the command the writer of a board that passes
+		// images on, through a pipe.
+		cmd.Stdout = os.Stdout
 		if info, err := os.Stat(t.Cwd); err == nil && info.IsDir() {
 			cmd.Dir = t.Cwd
 		}
@@ -374,6 +394,7 @@ func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
 			// tmux draws through the terminal and prints why it left on stdout: keep all but "[detached ...]".
 			cmd.Stdout = tmux.QuietDetach(os.Stdout)
 		}
+		term.handOver()
 		return tea.ExecProcess(cmd, func(err error) tea.Msg { return attachedMsg{taskID: t.ID, err: err} })()
 	}
 }
@@ -529,32 +550,68 @@ func (m model) chrome() int {
 	return used
 }
 
-// tabs are the tabs of the board: All, then each configured profile in the order of the config.
-func (m model) tabs() []string { return append([]string{""}, m.profiles...) }
+// tabs are the tabs of tasks: All, then each configured profile in the order of the config, when
+// there are two or more. The tabs of the plugins come after them.
+func (m model) tabs() []string {
+	if len(m.profiles) < 2 {
+		return []string{""}
+	}
+	return append([]string{""}, m.profiles...)
+}
 
-// tabbed is whether the board shows its tabs: on the table, with two profiles or more.
-func (m model) tabbed() bool { return m.view == viewBoard && len(m.profiles) > 1 }
+// tabbed is whether the board shows its tabs: on the table, with two profiles or more, or a plugin.
+func (m model) tabbed() bool {
+	return m.view == viewBoard && (len(m.profiles) > 1 || len(m.plugins) > 0)
+}
 
 // moveTab moves to the previous tab, by -1, or the next one, by 1, round the ends.
-func (m *model) moveTab(by int) {
-	tabs := m.tabs()
-	if len(tabs) < 3 {
-		return
+func (m *model) moveTab(by int) tea.Cmd {
+	all := len(m.tabs()) + len(m.plugins)
+	if all < 2 {
+		return nil
 	}
-	at := max(0, slices.Index(tabs, m.tab))
-	m.tab = tabs[(at+by+len(tabs))%len(tabs)]
+	return m.goToTab((m.currentTab() + by + all) % all)
+}
+
+// currentTab is the place of the tab the board is on in the bar: the task tabs, then the plugins.
+func (m model) currentTab() int {
+	tabs := m.tabs()
+	if i := m.pluginIndex(m.pluginTab); i >= 0 {
+		return len(tabs) + i
+	}
+	return max(0, slices.Index(tabs, m.tab))
+}
+
+// goToTab goes to the tab at this place of the bar, and is the one way to change tab. The command
+// of a plugin left runs on; landing on a plugin shows its command, started at the first visit,
+// entered when the plugin asks for it, and the board stays on the task tab underneath.
+func (m *model) goToTab(to int) tea.Cmd {
+	if to == m.currentTab() {
+		return nil
+	}
+	var left tea.Cmd
+	if m.pluginTab != "" {
+		left = m.leavePlugin()
+	}
+	tabs := m.tabs()
+	if to >= len(tabs) {
+		return tea.Batch(left, m.showPlugin(m.plugins[to-len(tabs)]))
+	}
+	m.tab = tabs[to]
 	m.rebuild()
 	if m.tabPath != "" {
 		if err := writeTab(m.tabPath, m.tab); err != nil {
 			m.say("Could not save the tab: "+err.Error(), true)
 		}
 	}
+	return left
 }
 
-// readTab opens the board on the tab saved last, while the config still has its profile.
+// readTab opens the board on the tab saved last, while the config still has its profile and there is
+// a tab per profile.
 func (m *model) readTab() {
 	data, err := os.ReadFile(m.tabPath)
-	if m.tabPath == "" || err != nil {
+	if m.tabPath == "" || err != nil || len(m.profiles) < 2 {
 		return
 	}
 	if tab := strings.TrimSpace(string(data)); slices.Contains(m.profiles, tab) {
@@ -573,21 +630,69 @@ func writeTab(path, tab string) error {
 // tabTasks are the tasks of the current tab, with the trees they are in.
 func (m model) tabTasks() []api.Task { return format.ByProfile(m.tasks, m.tab) }
 
-// tabCells draws the tab line: All and each profile, the current one highlighted.
+// tabCells draws the tab line: All, each profile and each plugin, the one shown highlighted. A
+// plugin's name is followed by what its status command said.
 func (m model) tabCells() []cell {
+	cells, _ := m.tabBar()
+	return cells
+}
+
+// tabSpan is the columns a tab takes on the tab line: from, up to but not to.
+type tabSpan struct{ from, to int }
+
+// tabBar is the cells of the tab line, and the columns of each tab, in the order of the bar.
+func (m model) tabBar() ([]cell, []tabSpan) {
+	var spans []tabSpan
+	running := m.pluginTab
 	cells := []cell{c(" ", plain)}
+	column := 1 // where the next tab starts
+	add := func(name string, lit bool, status pluginStatus, key string) {
+		style, said := dim, accent
+		if lit {
+			style, said = accent.Reverse(true), accent.Reverse(true)
+		}
+		text := status.text
+		if status.failed {
+			text, said = "?", style
+		}
+		drawn := len(cells)
+		cells = append(cells, c(" "+name, style))
+		if text != "" {
+			cells = append(cells, c(" "+text, said))
+		}
+		if key != "" {
+			faint := dim
+			if lit {
+				faint = style // a dim patch would break the light of the tab
+			}
+			cells = append(cells, c(" <"+key+">", faint))
+		}
+		cells = append(cells, c(" ", style))
+		from := column
+		for _, piece := range cells[drawn:] {
+			column += lipgloss.Width(piece.text)
+		}
+		spans = append(spans, tabSpan{from, column})
+		cells = append(cells, c(" ", plain))
+		column++
+	}
 	for _, tab := range m.tabs() {
 		name := tab
 		if name == "" {
 			name = "All"
 		}
-		style := dim
-		if tab == m.tab {
-			style = accent.Reverse(true)
-		}
-		cells = append(cells, c(" "+name+" ", style), c(" ", plain))
+		add(name, running == "" && tab == m.tab, pluginStatus{}, "")
 	}
-	return append(cells, c(" [ ] switch", dim))
+	for _, p := range m.plugins {
+		add(p.Name, p.Name == running, m.status[p.Name], p.Key)
+	}
+	switch {
+	case running != "" && m.view == viewEmbed:
+		return append(cells, c(" ctrl-] board keys", dim)), spans
+	case running != "":
+		return append(cells, c(" [ ] switch · a enter", dim)), spans
+	}
+	return append(cells, c(" [ ] switch", dim)), spans
 }
 
 // tableHeight is how many rows fit on screen.
@@ -650,6 +755,10 @@ func (m model) current() *api.Task {
 }
 
 func (m *model) ask(kind, title, value string) tea.Cmd {
+	var left tea.Cmd
+	if m.pluginTab != "" { // an input line is the board's: it shows under the table
+		left = m.leavePlugin()
+	}
 	m.asking = kind
 	m.input.Placeholder = title
 	m.input.SetValue(value)
@@ -657,7 +766,7 @@ func (m *model) ask(kind, title, value string) tea.Cmd {
 	m.input.Width = max(10, m.width-8)
 	m.closeFolders()
 	m.clamp() // the table just got shorter
-	return m.input.Focus()
+	return tea.Batch(left, m.input.Focus())
 }
 
 // getwd names the folder the board runs in. Tests replace it.
@@ -929,7 +1038,7 @@ func (m *model) closeLine() {
 // open, no select mode, and no request of a new-item flow on its way. Every step of a new task or a new schedule is
 // one of those, so the flow needs no mark of its own.
 func (m model) idle() bool {
-	return m.asking == "" && m.sending == 0 && !m.selecting && (m.view == viewBoard || m.view == viewDetail || m.view == viewSchedules ||
+	return m.asking == "" && m.sending == 0 && !m.selecting && m.pluginTab == "" && (m.view == viewBoard || m.view == viewDetail || m.view == viewSchedules ||
 		m.view == viewReview || m.view == viewColumns || m.view == viewTeam)
 }
 
@@ -964,8 +1073,25 @@ func (m *model) welcome(path string, show bool) {
 // --- update --------------------------------------------------------------------------
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	next.(model).syncFocus() // whatever changed what the frame shows, or who has its keys
+	return next, cmd
+}
+
+func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m, cmd, took := m.musicUpdate(msg); took {
 		return m, cmd
+	}
+	if m, cmd, took := m.pluginUpdate(msg); took {
+		return m, cmd
+	}
+	if key, ok := msg.(tea.KeyMsg); ok { // before the frame gets it
+		if m, cmd, took := m.recentKey(key); took {
+			return m, cmd
+		}
+		if m, cmd, took := m.pluginKey(key); took {
+			return m, cmd
+		}
 	}
 	if m, cmd, took := m.embedUpdate(msg); took {
 		return m, cmd
@@ -1045,6 +1171,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case diffDoneMsg:
+		m.term.takeBack()
 		if msg.err != nil {
 			m.say("The diff could not be shown: "+msg.err.Error(), true)
 		}
@@ -1189,9 +1316,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.jump = msg.task.ID
-		return m, m.attach(msg.task, false) // the session opens empty: the prompt is typed in Claude itself
+		var left tea.Cmd
+		if m.pluginTab != "" {
+			left = m.leavePlugin()
+		}
+		return m, tea.Batch(left, m.attach(msg.task, false)) // the session opens empty: the prompt is typed in Claude itself
 
 	case attachedMsg:
+		m.term.takeBack()
 		if msg.err != nil {
 			m.say("The session could not be entered: "+msg.err.Error(), true)
 		}
@@ -1324,19 +1456,29 @@ func (m model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case viewSwitch:
 		done, picked := m.sw.key(key)
-		if done {
-			m.view = viewBoard
+		if !done {
+			return m, nil
 		}
-		if picked != nil {
-			return m, m.attach(*picked, false)
+		m.view = m.switchBack
+		if picked == nil {
+			return m, nil
 		}
-		return m, nil
+		task := *picked
+		m, closed := m.closeToTable()
+		var left tea.Cmd
+		if m.pluginTab != "" {
+			left = m.leavePlugin()
+		}
+		return m, tea.Batch(closed, left, m.attach(task, false))
 	}
 	if m.asking != "" {
 		return m.typing(msg)
 	}
 	if m.selecting {
 		return m.selectKey(key)
+	}
+	if m.pluginTab != "" {
+		return m.watchKey(key)
 	}
 	return m.boardKey(key)
 }
@@ -1597,7 +1739,7 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 		m.needle = ""
 		m.rebuild()
 	case "[", "]":
-		m.moveTab(map[string]int{"[": -1, "]": 1}[key])
+		return m, m.moveTab(map[string]int{"[": -1, "]": 1}[key])
 	case "d":
 		m.showDone = !m.showDone
 		m.rebuild()
@@ -1631,8 +1773,8 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 	case "C":
 		m.view, m.colCursor = viewColumns, 0
 		return m, nil
-	case "tab", "ctrl+\\":
-		m.view, m.sw = viewSwitch, newSwitcher(m.tasks, "")
+	case "tab":
+		m.openSwitcher()
 		return m, nil
 	case "?":
 		m.note("Keys (any key closes)", help, nil)
@@ -1825,6 +1967,9 @@ func (m model) View() string {
 	case viewEmbed:
 		return m.embedView()
 	}
+	if m.watching() {
+		return m.embedView()
+	}
 
 	height := m.tableHeight()
 	var cells [][]cell
@@ -1939,10 +2084,10 @@ func (m model) centered(content string) string {
 
 // Run opens the terminal board, drawn in the named theme, and returns when it is closed.
 // workdir is where a bare folder name typed into "New task" lands, and profiles are the
-// configured profiles that "New task" offers.
+// configured profiles that "New task" offers. plugins are the tabs that run a command in the frame.
 // The columns of the board are read from, and saved to, columnsPath, and its tab to tabPath. With
 // mouse the board takes the mouse: a click on a task id in the detail of a task opens that task.
-func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath, tabPath, welcomePath string, mouse, music, tracking, embed bool) error {
+func Run(c *client.Client, theme, workdir string, profiles []string, plugins []config.Plugin, columnsPath, tabPath, welcomePath string, mouse, music, tracking, embed bool) error {
 	if err := setTheme(theme); err != nil {
 		return err
 	}
@@ -1959,6 +2104,7 @@ func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath
 
 	m := newModel(c)
 	m.workdir, m.profiles, m.mouseOn = workdir, profiles, mouse
+	m.plugins = plugins
 	if music {
 		m.player = spotifyPlayer()
 	}
@@ -1973,10 +2119,18 @@ func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath
 	os.Unsetenv(stateEnv)
 	// A board reloaded after an update was in use already: it is past its welcome.
 	m.welcome(welcomePath, saved == "")
-	program := tea.NewProgram(m, tea.WithAltScreen(), tea.WithoutSignalHandler())
+	options := []tea.ProgramOption{tea.WithAltScreen(), tea.WithoutSignalHandler(), tea.WithReportFocus()}
+	if slices.ContainsFunc(plugins, func(p config.Plugin) bool { return p.Graphics }) {
+		m.term = newTerminal(os.Stdout)
+		options = append(options, tea.WithOutput(m.term))
+	}
+	program := tea.NewProgram(m, options...)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(stop)
+	// The plugins run until the board ends, whatever ends it. Deferred after the signals, so that
+	// they stay caught while the plugins leave.
+	defer endPlugins(m.running)
 	go func() {
 		if _, ok := <-stop; ok {
 			program.Quit() // leave the terminal as it was found
@@ -1992,6 +2146,7 @@ func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath
 		if err != nil {
 			return err
 		}
+		endPlugins(m.running) // Exec runs no deferred call
 		return syscall.Exec(exe, os.Args, fm.reloadEnv())
 	}
 	return nil

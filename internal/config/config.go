@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,25 @@ type Profile struct {
 	Command string
 }
 
+// Plugin is a tab of the terminal board that runs a command in the board's frame.
+type Plugin struct {
+	Name    string `toml:"name"`
+	Command string `toml:"command"`
+	// Status is a command whose first line shows on the tab; empty for none.
+	Status string `toml:"status"`
+	// Graphics passes the images the command draws with the kitty graphics protocol on to the
+	// board's terminal.
+	Graphics bool `toml:"graphics"`
+	// Enter gives the command the keys as soon as the board lands on its tab.
+	Enter bool `toml:"enter"`
+	// Key jumps to the plugin and back, f1 to f12 or ctrl- and a letter; empty for none.
+	Key string `toml:"key"`
+}
+
+// pluginKeys are the keys a plugin can have: not ctrl-c and ctrl-q, which quit the board, nor ctrl-h,
+// ctrl-i, ctrl-j and ctrl-m, which to a terminal are backspace, tab and enter.
+var pluginKeys = regexp.MustCompile(`^(f([1-9]|1[0-2])|ctrl-[abd-gk-ln-pr-z])$`)
+
 // Config holds every setting, with its default when the file does not set it.
 type Config struct {
 	Host string
@@ -26,6 +46,8 @@ type Config struct {
 	DB string
 	// Profiles are kept in the order of the file: the first one is the fallback.
 	Profiles []Profile
+	// Plugins are kept in the order of the file, the order of their tabs.
+	Plugins []Plugin
 	// RepoRoots are scanned for git repositories offered in "New task".
 	RepoRoots []string
 	// PrivateTmux runs the sessions the board starts in a tmux server of its own.
@@ -114,6 +136,7 @@ type file struct {
 	Port           any               `toml:"port"`
 	DB             *string           `toml:"db"`
 	Profiles       map[string]string `toml:"profiles"`
+	Plugins        []Plugin          `toml:"plugins"`
 	RepoRoots      []string          `toml:"repo_roots"`
 	PrivateTmux    *bool             `toml:"private_tmux"`
 	TmuxSession    *string           `toml:"tmux_session"`
@@ -159,6 +182,10 @@ func Load(path string) (*Config, error) {
 				}
 			}
 		}
+		cfg.Plugins = raw.Plugins
+		if err := cfg.checkPlugins(); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
 		for _, root := range raw.RepoRoots {
 			cfg.RepoRoots = append(cfg.RepoRoots, ExpandUser(root))
 		}
@@ -197,6 +224,29 @@ func Load(path string) (*Config, error) {
 		cfg.DB = ExpandUser(db)
 	}
 	return cfg, nil
+}
+
+// checkPlugins refuses a plugin that cannot run, or whose tab would read as another one.
+func (c *Config) checkPlugins() error {
+	seen, keys := map[string]bool{}, map[string]string{}
+	for _, p := range c.Plugins {
+		switch {
+		case strings.TrimSpace(p.Name) == "":
+			return fmt.Errorf("a plugin needs a name")
+		case strings.TrimSpace(p.Command) == "":
+			return fmt.Errorf("plugin %q needs a command", p.Name)
+		case seen[p.Name]:
+			return fmt.Errorf("two plugins are named %q", p.Name)
+		case p.Name == "All" || c.HasProfile(p.Name):
+			return fmt.Errorf("plugin %q has the name of another tab", p.Name)
+		case p.Key != "" && !pluginKeys.MatchString(p.Key):
+			return fmt.Errorf("plugin %q cannot have the key %q: f1 to f12, or ctrl- and a letter other than c, q, h, i, j and m", p.Name, p.Key)
+		case p.Key != "" && keys[p.Key] != "":
+			return fmt.Errorf("plugins %q and %q have the same key %q", keys[p.Key], p.Name, p.Key)
+		}
+		seen[p.Name], keys[p.Key] = true, p.Name
+	}
+	return nil
 }
 
 // number reads a key that may be written as a number or as a quoted number.
