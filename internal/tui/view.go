@@ -77,7 +77,8 @@ v               select: space ticks the task under the cursor, then x deletes, m
 [ / ]           previous or next tab, with two profiles or more in the config: All, then one per
                 profile, each with the tasks above and below its own; then one tab per [[plugins]]
                 of the config, whose command draws live in the board's frame: a or enter goes
-                in, and every key then goes to it until ctrl-] gives the keys back to the board;
+                in, or with enter = true landing on the tab does, and every key then goes to it
+                until ctrl-] gives the keys back to the board;
                 the command starts at the first visit, runs on when the tab is left, starts
                 again when it has left by itself, and ends with the board; the tab
                 shows what the plugin's status command prints

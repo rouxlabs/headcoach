@@ -27,6 +27,8 @@ type Plugin struct {
 	// Graphics passes the images the command draws with the kitty graphics protocol on to the
 	// board's terminal.
 	Graphics bool `toml:"graphics"`
+	// Enter gives the command the keys as soon as the board lands on its tab.
+	Enter bool `toml:"enter"`
 }
 
 // Config holds every setting, with its default when the file does not set it.

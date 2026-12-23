@@ -581,8 +581,8 @@ func (m model) currentTab() int {
 }
 
 // goToTab goes to the tab at this place of the bar, and is the one way to change tab. The command
-// of a plugin left runs on; landing on a plugin shows its command, started at the first visit, and
-// the board stays on the task tab underneath.
+// of a plugin left runs on; landing on a plugin shows its command, started at the first visit,
+// entered when the plugin asks for it, and the board stays on the task tab underneath.
 func (m *model) goToTab(to int) tea.Cmd {
 	if to == m.currentTab() {
 		return nil

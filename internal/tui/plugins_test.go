@@ -233,6 +233,65 @@ func TestPluginClickEnters(t *testing.T) {
 	}
 }
 
+// A plugin that asks to be entered is, as soon as ] or a click lands on its tab: the next key is
+// the command's. Ctrl-] gives the keys back, and ] then walks on to a plugin that does not ask.
+func TestPluginEnteredOnLanding(t *testing.T) {
+	for _, land := range []func(model) model{
+		func(m model) model { m, _ = press(t, m, "]", "]", "]"); return m },
+		func(m model) model { return pressOn(t, m, headerHeight, " One ") },
+	} {
+		m := clickable(t)
+		m.plugins[0].Command, m.plugins[0].Enter = "stty raw -echo; echo ready; cat -v", true
+		m = land(m)
+		s := m.session
+		if m.view != viewEmbed || m.pluginTab != "One" || s == nil {
+			t.Fatalf("view %d, plugin %q", m.view, m.pluginTab)
+		}
+		onScreen(t, s, "ready")
+		m, _ = press(t, m, "]")
+		onScreen(t, s, "]")
+		m = send(t, m, tea.KeyMsg{Type: tea.KeyCtrlCloseBracket})
+		if !m.watching() || m.session != s {
+			t.Fatalf("Ctrl-] left view %d, plugin %q", m.view, m.pluginTab)
+		}
+		if m, _ = press(t, m, "a"); m.view != viewEmbed {
+			t.Fatal("a did not enter again")
+		}
+		m = send(t, m, tea.KeyMsg{Type: tea.KeyCtrlCloseBracket})
+		if m, _ = press(t, m, "]"); !m.watching() || m.pluginTab != "Two" {
+			t.Errorf("] is on view %d, plugin %q", m.view, m.pluginTab)
+		}
+		if m, _ = press(t, m, "["); m.view != viewEmbed || m.session != s {
+			t.Errorf("back on its tab the plugin is not entered: view %d", m.view)
+		}
+	}
+}
+
+// A plugin that asks to be entered and cannot start leaves the board on its table.
+func TestPluginEnteredCannotStart(t *testing.T) {
+	m := plugged(t, "mytool", "work")
+	m.plugins[0].Enter = true
+	saved := shell
+	shell = filepath.Join(t.TempDir(), "gone")
+	t.Cleanup(func() { shell = saved })
+	m, _ = press(t, m, "]")
+	if m.view != viewBoard || m.pluginTab != "" || m.session != nil || !m.noticeAlarm {
+		t.Errorf("view %d, plugin %q, notice %q", m.view, m.pluginTab, m.notice)
+	}
+}
+
+// onScreen waits for the screen of the command to hold text.
+func onScreen(t *testing.T, s *embedded, text string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(plainText(strings.Join(s.lines(), "\n")), text) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the screen does not show %q:\n%s", text, strings.Join(s.lines(), "\n"))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // A session attached from the recent tasks takes the frame, and the plugin runs on.
 func TestPluginGivesWayToASession(t *testing.T) {
 	m, s, _ := plugin(t)

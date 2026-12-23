@@ -23,6 +23,9 @@ const (
 	statusWidth = 30               // the most cells a status takes on its tab
 )
 
+// shell runs the command of a plugin. Tests replace it.
+var shell = "/bin/sh"
+
 // pluginStatus is what the status command of a plugin said last.
 type pluginStatus struct {
 	text    string // the first line it printed, cleaned
@@ -125,13 +128,22 @@ func (m model) watchKey(key string) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// landing is the view a plugin shows in when the board gets to its tab: entered when it asks for
+// that, else watched.
+func landing(p config.Plugin) view {
+	if p.Enter {
+		return viewEmbed
+	}
+	return viewBoard
+}
+
 // showPlugin puts a plugin's command in the board's frame: the one that runs already, or one it
 // starts, at the first visit of the tab and after the last one left.
 func (m *model) showPlugin(p config.Plugin) tea.Cmd {
 	if s := m.running[p.Name]; s != nil {
 		if !s.gone() {
 			s.resize(m.frameSize()) // the window may have changed while it was away
-			m.session, m.pluginTab, m.view = s, p.Name, viewBoard
+			m.session, m.pluginTab, m.view = s, p.Name, landing(p)
 			return s.await()
 		}
 		m.dropPlugin(s)
@@ -232,13 +244,13 @@ func (m *model) startPlugin(p config.Plugin) tea.Cmd {
 	if p.Graphics && m.term != nil {
 		images = m.term.pass
 	}
-	s, err := startEmbed("", []string{"/bin/sh", "-c", p.Command}, os.Environ(), dir, cols, rows, images)
+	s, err := startEmbed("", []string{shell, "-c", p.Command}, os.Environ(), dir, cols, rows, images)
 	if err != nil {
 		m.say(p.Name+" could not start: "+err.Error(), true)
 		return nil
 	}
 	s.plugin = p.Name
 	m.running[p.Name] = s
-	m.session, m.pluginTab, m.view = s, p.Name, viewBoard
+	m.session, m.pluginTab, m.view = s, p.Name, landing(p)
 	return s.await()
 }

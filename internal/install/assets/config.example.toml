@@ -90,6 +90,8 @@ default = "claude"
 # The status, optional, is a command whose first line shows on the tab after the name, such as
 # "3 new": it runs at the start, every 30 seconds and when the tab is left. Keep the token of a
 # service out of this file: have the commands read it from the environment or a keychain.
+# enter = true gives the command the keys as soon as you land on its tab, without a: [ and ] then
+# go to the command too, so press Ctrl-] first to walk on.
 # graphics = true passes the images the command draws with the kitty graphics protocol on to your
 # terminal, which has to speak it, as kitty does. The command finds HC_GRAPHICS=kitty in its
 # environment. In tmux, allow-passthrough on passes a picture on only while the board's pane is in
@@ -99,3 +101,4 @@ default = "claude"
 # command = "mytool"
 # status = "mytool status"
 # graphics = true
+# enter = true
