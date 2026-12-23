@@ -1,0 +1,50 @@
+name: pr-gate-label
+
+# Labels a pull request whose author cannot push to the project and that links no issue, so a
+# maintainer agrees on an issue before the review. It runs after pr-gate, finds the pull request
+# by its head commit and reads its author and body from the API, trusting nothing from the run.
+# It asks the author's permission, since author_association misses a private org membership.
+# This workflow never checks out the pull request's code.
+on:
+  workflow_run:
+    workflows: [pr-gate]
+    types: [completed]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    if: github.event.workflow_run.event == 'pull_request'
+    steps:
+      - name: Label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          pr=$(gh api --method GET "repos/$REPO/pulls" -f state=open -f "head=$HEAD_OWNER:$HEAD_BRANCH" \
+            --jq 'map(select(.head.sha == env.HEAD_SHA)) | first // empty')
+          if [ -z "$pr" ]; then
+            echo "No open pull request at $HEAD_SHA"
+            exit 0
+          fi
+          number=$(printf '%s' "$pr" | jq -r .number)
+          author=$(printf '%s' "$pr" | jq -r .user.login)
+          body=$(printf '%s' "$pr" | jq -r '.body // ""')
+          if [ "$author" = 'dependabot[bot]' ]; then
+            exit 0
+          fi
+          permission=$(gh api "repos/$REPO/collaborators/$author/permission" --jq .permission || true)
+          case "$permission" in
+            admin | write) exit 0 ;;
+          esac
+          if printf '%s\n' "$body" | grep -Eiq '(^|[^[:alnum:]_])(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]+'; then
+            exit 0
+          fi
+          gh api --method POST "repos/$REPO/issues/$number/labels" -f 'labels[]=needs-issue' > /dev/null
+          gh api --method POST "repos/$REPO/issues/$number/comments" \
+            -f body="Thanks for the change! headcoach takes bugs and ideas as issues first, see CONTRIBUTING.md. A maintainer reviews this pull request once an issue agreed on it." > /dev/null
