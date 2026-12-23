@@ -308,3 +308,105 @@ func TestEmbedFooterInTheBorders(t *testing.T) {
 	m = send(t, m, click(3, len(lines)-4))
 	f.typed(t, "\x1b[<0;3;"+fmt.Sprint(rows-4)+"M") // the input line is the 5th row from the bottom
 }
+
+// The end of a read waits when it may be a character that goes on in the next one.
+func TestHoldBack(t *testing.T) {
+	const family = "\U0001F468\u200d\U0001F469\u200d"
+	for _, c := range []struct {
+		text string
+		want int
+	}{
+		{"", 0},
+		{"prompt$ ", 0},
+		{"\x1b[0m", 0},
+		{"line\r\n", 0},
+		{"caf\u00e9", 2},
+		{"a \u4e16", 3},
+		{"xa\u0301\u0302", 5},
+		{"a\u0301 ", 0},
+		{"x " + family, len(family)},
+		{"x\U0001F1EB\U0001F1F7", 8},
+		{"\U0001F1EB\U0001F1F7\U0001F1E9", 4},
+		{"x\U0001F44D\U0001F3FD", 8},
+		{"a\xcc", 2},       // a mark not finished, and its letter
+		{"ab \xe4\xb8", 3}, // a character not finished, and the one before
+		{"\xf0\x9f", 2},    // nothing before
+		{strings.Repeat("\u0301", 35), 0},
+		{"a" + strings.Repeat("\u0301", 35), 0},
+	} {
+		if got := holdBack([]byte(c.text)); got != c.want {
+			t.Errorf("holdBack(%+q) = %d, want %d", c.text, got, c.want)
+		}
+	}
+}
+
+// pipedSession is an embedded session of its own, fed by what the test writes to the pipe, that
+// holds bytes back for wait.
+func pipedSession(t *testing.T, wait time.Duration) (*embedded, *io.PipeWriter) {
+	t.Helper()
+	out, screen := io.Pipe()
+	s := blankEmbedded("emb00001", io.Discard, 40, 3)
+	s.wait = wait
+	s.run(out)
+	t.Cleanup(func() { screen.Close(); <-s.done; s.hangUp() })
+	return s, screen
+}
+
+// printed is the screen after a program printed parts, one read each, and left.
+func printed(t *testing.T, parts ...string) string {
+	t.Helper()
+	s, screen := pipedSession(t, time.Hour)
+	for _, part := range parts {
+		if _, err := io.WriteString(screen, part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	screen.Close()
+	<-s.done
+	return strings.Join(s.lines(), "\n")
+}
+
+// A character of several code points cut between two reads is drawn as one read whole.
+func TestEmbedKeepsCharactersWhole(t *testing.T) {
+	for name, text := range map[string]string{
+		"marks":  "\u00e9\u0301\u0302",
+		"heart":  "\u2764\ufe0f",
+		"family": "\U0001F468\u200d\U0001F469\u200d\U0001F467",
+		"flags":  "\U0001F1EB\U0001F1F7\U0001F1E9\U0001F1EA",
+		"skin":   "\U0001F44D\U0001F3FD",
+	} {
+		text = "> " + text + "|"
+		whole := printed(t, text)
+		for cut := 1; cut < len(text); cut++ {
+			if got := printed(t, text[:cut], text[cut:]); got != whole {
+				t.Errorf("%s cut at %d shows %+q, want %+q", name, cut, got, whole)
+			}
+		}
+	}
+}
+
+// What is held back shows after the wait, or at once when the program leaves; ASCII never waits.
+func TestEmbedShowsWhatItHolds(t *testing.T) {
+	shows := func(s *embedded, want string) {
+		t.Helper()
+		deadline := time.After(2 * time.Second)
+		for !strings.Contains(plainText(strings.Join(s.lines(), "\n")), want) {
+			select {
+			case <-s.dirty:
+			case <-deadline:
+				t.Fatalf("%q never shows: %q", want, s.lines())
+			}
+		}
+	}
+	s, screen := pipedSession(t, holdWait)
+	_, _ = io.WriteString(screen, "caf\u00e9")
+	shows(s, "caf\u00e9")
+
+	s, screen = pipedSession(t, time.Hour)
+	_, _ = io.WriteString(screen, "prompt$ ")
+	shows(s, "prompt$")
+
+	if got := plainText(printed(t, "caf\u00e9")); !strings.Contains(got, "caf\u00e9") {
+		t.Errorf("after the end of the session the screen is %q", got)
+	}
+}

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	vt "charm.land/cvt"
 	tea "github.com/charmbracelet/bubbletea"
@@ -27,6 +29,13 @@ import (
 // redraw is the shortest time between two frames of an embedded session: output that streams in
 // faster is drawn once per frame, so typing stays smooth.
 const redraw = 16 * time.Millisecond
+
+const (
+	// holdWait is how long the end of what a session printed waits for the rest of its last character.
+	holdWait = 5 * time.Millisecond
+	// maxHeld is the most bytes that wait: a longer end is no character.
+	maxHeld = 64
+)
 
 type (
 	// embedMsg carries the command that attaches to a session, to run inside the board's frame.
@@ -53,7 +62,11 @@ type embedded struct {
 
 	mu      sync.Mutex
 	emu     *vt.Emulator
-	blurred bool // the program does not have the focus, under mu
+	blurred bool          // the program does not have the focus, under mu
+	held    []byte        // the end of what the program printed, not yet given to emu
+	reads   int           // how many reads there were, so that a late timer knows its bytes are gone
+	timer   *time.Timer   // gives emu the held bytes when no read follows
+	wait    time.Duration // how long it waits
 
 	dirty  chan struct{} // the screen changed since the last frame
 	done   chan struct{} // the attach command left
@@ -120,7 +133,7 @@ func newEmbedded(taskID string, out io.Reader, in io.Writer, cols, rows int) *em
 
 // blankEmbedded is an embedded session that reads nothing yet.
 func blankEmbedded(taskID string, in io.Writer, cols, rows int) *embedded {
-	s := &embedded{taskID: taskID, in: in, emu: vt.NewEmulator(cols, rows),
+	s := &embedded{taskID: taskID, in: in, emu: vt.NewEmulator(cols, rows), wait: holdWait,
 		dirty: make(chan struct{}, 1), done: make(chan struct{})}
 	// A program takes it that it has the focus until told otherwise: one that asks for the changes
 	// while it does not have it is told at once. The callback runs under mu, within a Write.
@@ -143,18 +156,13 @@ func (s *embedded) run(out io.Reader) {
 		for {
 			n, err := out.Read(buf)
 			if n > 0 {
-				s.mu.Lock()
-				_, _ = s.emu.Write(buf[:n])
-				s.mu.Unlock()
-				select {
-				case s.dirty <- struct{}{}:
-				default:
-				}
+				s.feed(buf[:n])
 			}
 			if err != nil {
 				break
 			}
 		}
+		s.release(s.reads) // nothing follows: no wait
 		if s.cmd != nil {
 			s.err = s.cmd.Wait()
 		}
@@ -164,6 +172,87 @@ func (s *embedded) run(out io.Reader) {
 			s.mu.Unlock()
 		}
 	}()
+}
+
+// feed gives the terminal what the program printed, all but an end that may go on in the next read.
+func (s *embedded) feed(p []byte) {
+	s.mu.Lock()
+	s.reads++
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.held = append(s.held, p...)
+	n := len(s.held) - holdBack(s.held)
+	_, _ = s.emu.Write(s.held[:n])
+	s.held = append(s.held[:0], s.held[n:]...)
+	if len(s.held) > 0 {
+		read := s.reads
+		s.timer = time.AfterFunc(s.wait, func() { s.release(read) })
+	}
+	s.mu.Unlock()
+	if n > 0 {
+		s.changed()
+	}
+}
+
+// release gives the terminal the held bytes, unless a read came since the one numbered read.
+func (s *embedded) release(read int) {
+	s.mu.Lock()
+	late := read != s.reads || len(s.held) == 0
+	if !late {
+		_, _ = s.emu.Write(s.held)
+		s.held = s.held[:0]
+	}
+	s.mu.Unlock()
+	if !late {
+		s.changed()
+	}
+}
+
+// changed asks for a frame.
+func (s *embedded) changed() {
+	select {
+	case s.dirty <- struct{}{}:
+	default:
+	}
+}
+
+// holdBack is how many bytes at the end of p may be a character that goes on in the next read: a
+// code point not finished, and the character before it, or a last character outside ASCII, which a
+// mark, a joiner or another code point may still follow. The terminal joins the code points of a
+// character only within one write, so it takes the character whole, as it counts characters itself.
+// Known limit: an ASCII letter whose mark comes in the next read is still cut; the letter was
+// written before the mark was seen.
+func holdBack(p []byte) int {
+	end := len(p) // of the finished code points
+	for i := len(p) - 1; i >= max(0, len(p)-utf8.UTFMax); i-- {
+		if utf8.RuneStart(p[i]) {
+			if !utf8.FullRune(p[i:]) {
+				end = i
+			}
+			break
+		}
+	}
+	start := max(0, end-1) // the last ASCII byte, where a character starts for sure
+	for start > 0 && p[start] >= utf8.RuneSelf {
+		start--
+	}
+	var last []byte
+	for rest := p[start:end]; len(rest) > 0; {
+		cluster, _ := ansi.FirstGraphemeCluster(rest, ansi.GraphemeWidth)
+		if len(cluster) == 0 {
+			break
+		}
+		last, rest = cluster, rest[len(cluster):]
+	}
+	n := len(p) - end
+	if n > 0 || bytes.ContainsFunc(last, func(r rune) bool { return r >= utf8.RuneSelf }) {
+		n += len(last)
+	}
+	if n > maxHeld {
+		return 0
+	}
+	return n
 }
 
 // next waits for the next frame to draw, at most one per redraw, or for the end of the session.
