@@ -222,7 +222,7 @@ func TestLauncher(t *testing.T) {
 // Plugins keep the order of the file.
 func TestPlugins(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	body := "[[plugins]]\nname = \"Watch\"\ncommand = \"mytool\"\nstatus = \"mytool status\"\n[[plugins]]\nname = \"Top\"\ncommand = \"top\"\n"
+	body := "[[plugins]]\nname = \"Watch\"\ncommand = \"mytool\"\nstatus = \"mytool status\"\ngraphics = true\n[[plugins]]\nname = \"Top\"\ncommand = \"top\"\n"
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestPlugins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Plugin{{Name: "Watch", Command: "mytool", Status: "mytool status"}, {Name: "Top", Command: "top"}}
+	want := []Plugin{{Name: "Watch", Command: "mytool", Status: "mytool status", Graphics: true}, {Name: "Top", Command: "top"}}
 	if !slices.Equal(cfg.Plugins, want) {
 		t.Errorf("plugins = %+v", cfg.Plugins)
 	}

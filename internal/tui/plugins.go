@@ -228,7 +228,11 @@ func (m *model) startPlugin(p config.Plugin) tea.Cmd {
 		dir, _ = os.UserHomeDir()
 	}
 	cols, rows := m.frameSize()
-	s, err := startEmbed("", []string{"/bin/sh", "-c", p.Command}, os.Environ(), dir, cols, rows)
+	var images func(string)
+	if p.Graphics && m.term != nil {
+		images = m.term.pass
+	}
+	s, err := startEmbed("", []string{"/bin/sh", "-c", p.Command}, os.Environ(), dir, cols, rows, images)
 	if err != nil {
 		m.say(p.Name+" could not start: "+err.Error(), true)
 		return nil

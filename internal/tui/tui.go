@@ -135,6 +135,7 @@ type model struct {
 	profiles []string // the configured profiles, in the order of the config file
 	// plugins are the tabs that run a command of the config, after those of the profiles.
 	plugins []config.Plugin
+	term    *terminal // nil unless a plugin passes images on
 	// pluginTab is the plugin whose tab the board is on, empty on a task tab. Its command runs in
 	// session, watched while the view is the board's and entered while it is viewEmbed.
 	pluginTab string
@@ -344,7 +345,7 @@ func (m model) question(taskID, text string) tea.Cmd {
 // attach hands the terminal to the session, the way k9s drops you into a shell. Leaving it comes
 // back here. fromAgent is set when a sub-agent's row was entered.
 func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
-	c, embed := m.client, m.embed
+	c, embed, term := m.client, m.embed, m.term
 	return func() tea.Msg {
 		command, err := c.Enter(t)
 		if err != nil {
@@ -368,6 +369,7 @@ func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
 		}
 		if len(command) > 0 && t.Tmux == "herdr" {
 			attach := herdr.NewAttach(command)
+			term.handOver()
 			return tea.Exec(attach, func(err error) tea.Msg { return attachedMsg{taskID: t.ID, err: err} })()
 		}
 		environ := tmux.AttachEnv()
@@ -380,6 +382,9 @@ func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
 		}
 		cmd := exec.Command(command[0], command[1:]...)
 		cmd.Env = environ
+		// The terminal itself: bubbletea would give the command the writer of a board that passes
+		// images on, through a pipe.
+		cmd.Stdout = os.Stdout
 		if info, err := os.Stat(t.Cwd); err == nil && info.IsDir() {
 			cmd.Dir = t.Cwd
 		}
@@ -387,6 +392,7 @@ func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
 			// tmux draws through the terminal and prints why it left on stdout: keep all but "[detached ...]".
 			cmd.Stdout = tmux.QuietDetach(os.Stdout)
 		}
+		term.handOver()
 		return tea.ExecProcess(cmd, func(err error) tea.Msg { return attachedMsg{taskID: t.ID, err: err} })()
 	}
 }
@@ -1148,6 +1154,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case diffDoneMsg:
+		m.term.takeBack()
 		if msg.err != nil {
 			m.say("The diff could not be shown: "+msg.err.Error(), true)
 		}
@@ -1299,6 +1306,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(left, m.attach(msg.task, false)) // the session opens empty: the prompt is typed in Claude itself
 
 	case attachedMsg:
+		m.term.takeBack()
 		if msg.err != nil {
 			m.say("The session could not be entered: "+msg.err.Error(), true)
 		}
@@ -2091,7 +2099,12 @@ func Run(c *client.Client, theme, workdir string, profiles []string, plugins []c
 	os.Unsetenv(stateEnv)
 	// A board reloaded after an update was in use already: it is past its welcome.
 	m.welcome(welcomePath, saved == "")
-	program := tea.NewProgram(m, tea.WithAltScreen(), tea.WithoutSignalHandler(), tea.WithReportFocus())
+	options := []tea.ProgramOption{tea.WithAltScreen(), tea.WithoutSignalHandler(), tea.WithReportFocus()}
+	if slices.ContainsFunc(plugins, func(p config.Plugin) bool { return p.Graphics }) {
+		m.term = newTerminal(os.Stdout)
+		options = append(options, tea.WithOutput(m.term))
+	}
+	program := tea.NewProgram(m, options...)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(stop)

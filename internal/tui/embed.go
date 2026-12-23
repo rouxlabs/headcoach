@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/user"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,9 +64,12 @@ type embedded struct {
 }
 
 // startEmbed runs argv in a pty of cols by rows, and keeps its screen.
-func startEmbed(taskID string, argv, env []string, dir string, cols, rows int) (*embedded, error) {
+func startEmbed(taskID string, argv, env []string, dir string, cols, rows int, images func(string)) (*embedded, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = embedEnv(env)
+	if images != nil {
+		cmd.Env = append(cmd.Env, graphicsEnv+"=kitty")
+	}
 	if info, err := os.Stat(dir); err == nil && info.IsDir() {
 		cmd.Dir = dir
 	}
@@ -75,6 +79,9 @@ func startEmbed(taskID string, argv, env []string, dir string, cols, rows int) (
 	}
 	s := blankEmbedded(taskID, tty, cols, rows)
 	s.cmd, s.tty = cmd, tty // before run, whose reader looks at them
+	if images != nil {
+		s.passImages(images)
+	}
 	s.run(tty)
 	return s, nil
 }
@@ -89,16 +96,19 @@ func withoutHint(command []string) []string {
 }
 
 // embedEnv is the environment of an embedded attach: the terminal it runs in is the board's virtual
-// terminal, not the one the board runs in.
+// terminal, not the one the board runs in, and what says which terminal that is goes.
 func embedEnv(env []string) []string {
 	var out []string
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, "TERM=") && !strings.HasPrefix(kv, "COLORTERM=") && !strings.HasPrefix(kv, "TERM_PROGRAM") {
+		if !slices.ContainsFunc(outerTerminal, func(prefix string) bool { return strings.HasPrefix(kv, prefix) }) {
 			out = append(out, kv)
 		}
 	}
 	return append(out, "TERM=xterm-256color", "COLORTERM=truecolor")
 }
+
+// outerTerminal starts the variables about the terminal the board runs in.
+var outerTerminal = []string{"TERM=", "COLORTERM=", "TERM_PROGRAM", "KITTY_WINDOW_ID=", "KITTY_PID=", "GHOSTTY_", graphicsEnv + "="}
 
 // newEmbedded draws what out prints on a virtual terminal of cols by rows, and sends what the
 // terminal answers, and the keys, to in.
@@ -456,7 +466,7 @@ func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 			m.session = nil // the size is that of a session, whatever showed before
 		}
 		cols, rows := m.embedSize()
-		s, err := startEmbed(msg.taskID, msg.argv, msg.env, msg.dir, cols, rows)
+		s, err := startEmbed(msg.taskID, msg.argv, msg.env, msg.dir, cols, rows, nil)
 		if err != nil {
 			m.say("The session could not be entered: "+err.Error(), true)
 			return m, left, true

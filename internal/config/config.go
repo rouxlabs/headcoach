@@ -24,6 +24,9 @@ type Plugin struct {
 	Command string `toml:"command"`
 	// Status is a command whose first line shows on the tab; empty for none.
 	Status string `toml:"status"`
+	// Graphics passes the images the command draws with the kitty graphics protocol on to the
+	// board's terminal.
+	Graphics bool `toml:"graphics"`
 }
 
 // Config holds every setting, with its default when the file does not set it.

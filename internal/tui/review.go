@@ -124,6 +124,8 @@ func (m model) reviewKey(key string) (tea.Model, tea.Cmd) {
 				// git's default makes less quit at once on a short diff: the board would come back before you read it.
 				cmd.Env = append(os.Environ(), "LESS=R")
 			}
+			cmd.Stdout = os.Stdout // not the writer of a board that passes images on
+			m.term.handOver()
 			return m, tea.ExecProcess(cmd, func(err error) tea.Msg { return diffDoneMsg{err} })
 		default:
 			m.say(it.Title+" has no change to show", true)
