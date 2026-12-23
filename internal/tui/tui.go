@@ -61,6 +61,7 @@ const (
 	viewColumns               // the list of the board's columns, to show, hide and move them
 	viewTeam                  // the coordinator view of one task
 	viewSwitch                // the switcher of recent tasks, in a box over the board
+	viewEmbed                 // a session drawn inside the board's frame
 )
 
 // --- messages ------------------------------------------------------------------------
@@ -237,7 +238,10 @@ type model struct {
 
 	player *player // the music player the bottom line shows and the keys < = > steer; nil when off
 	music  music
-	asked  int // counts the questions, so that a late answer to an abandoned one is dropped
+	// embed draws an attached session inside the board's frame instead of handing it the terminal.
+	embed   bool
+	session *embedded // the session drawn in the frame, while view is viewEmbed
+	asked   int       // counts the questions, so that a late answer to an abandoned one is dropped
 }
 
 func newModel(c *client.Client) model {
@@ -327,7 +331,7 @@ func (m model) question(taskID, text string) tea.Cmd {
 // attach hands the terminal to the session, the way k9s drops you into a shell. Leaving it comes
 // back here. fromAgent is set when a sub-agent's row was entered.
 func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
-	c := m.client
+	c, embed := m.client, m.embed
 	return func() tea.Msg {
 		command, err := c.Enter(t)
 		if err != nil {
@@ -340,6 +344,14 @@ func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
 				return doneMsg{notice: "Sub-agents run inside the main session: switched to it"}
 			}
 			return doneMsg{err: err}
+		}
+		if len(command) > 0 && embed {
+			// Only a session that runs on without its client is embedded: Ctrl-] hangs the client up.
+			msg := embedMsg{taskID: t.ID, argv: withoutHint(command), env: tmux.AttachEnv(), dir: t.Cwd}
+			if t.Tmux == "herdr" {
+				msg.env = herdr.AttachEnv()
+			}
+			return msg
 		}
 		if len(command) > 0 && t.Tmux == "herdr" {
 			attach := herdr.NewAttach(command)
@@ -955,9 +967,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m, cmd, took := m.musicUpdate(msg); took {
 		return m, cmd
 	}
+	if m, cmd, took := m.embedUpdate(msg); took {
+		return m, cmd
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		if m.session != nil {
+			m.session.resize(m.embedSize())
+		}
 		m.detail.Width, m.detail.Height = msg.Width, max(1, msg.Height-1)
 		m.input.Width = max(10, m.width-8)
 		// The input picks again which part of its text fits: from the end, then back to the cursor.
@@ -1804,6 +1822,8 @@ func (m model) View() string {
 		return m.columnsView()
 	case viewSwitch:
 		return m.switchView()
+	case viewEmbed:
+		return m.embedView()
 	}
 
 	height := m.tableHeight()
@@ -1922,7 +1942,7 @@ func (m model) centered(content string) string {
 // configured profiles that "New task" offers.
 // The columns of the board are read from, and saved to, columnsPath, and its tab to tabPath. With
 // mouse the board takes the mouse: a click on a task id in the detail of a task opens that task.
-func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath, tabPath, welcomePath string, mouse, music, tracking bool) error {
+func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath, tabPath, welcomePath string, mouse, music, tracking, embed bool) error {
 	if err := setTheme(theme); err != nil {
 		return err
 	}
@@ -1942,7 +1962,7 @@ func Run(c *client.Client, theme, workdir string, profiles []string, columnsPath
 	if music {
 		m.player = spotifyPlayer()
 	}
-	m.tracking = tracking
+	m.tracking, m.embed = tracking, embed
 	m.layout, m.layoutPath = readLayout(columnsPath, tracking), columnsPath
 	m.tabPath = tabPath
 	m.readTab()

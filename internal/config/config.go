@@ -55,6 +55,8 @@ type Config struct {
 	Tracked []string
 	// Spotify shows the track Spotify plays on the terminal board, and lets < = > steer it.
 	Spotify bool
+	// Embed draws a session the terminal board enters inside its frame, instead of handing it the terminal.
+	Embed bool
 }
 
 func xdg(env, fallback string) string {
@@ -126,6 +128,7 @@ type file struct {
 	Mouse          *bool             `toml:"mouse"`
 	Tracked        []string          `toml:"tracked"`
 	Spotify        *bool             `toml:"spotify"`
+	Embed          *bool             `toml:"embed"`
 }
 
 // Load reads the config file at path, or at Path() when path is empty. A missing file is not an error.
@@ -178,6 +181,7 @@ func Load(path string) (*Config, error) {
 		set(&cfg.Mouse, raw.Mouse)
 		cfg.Tracked = raw.Tracked
 		set(&cfg.Spotify, raw.Spotify)
+		set(&cfg.Embed, raw.Embed)
 	}
 	if theme := os.Getenv("HC_THEME"); theme != "" {
 		cfg.Theme = theme
