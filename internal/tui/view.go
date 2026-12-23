@@ -50,8 +50,9 @@ g / G           go to the top or the bottom; pgup / pgdn move a page
 a               attach: enter the session in this terminal, Ctrl-] comes back; a sub-agent enters
                 its main session; with embed = true the session shows inside the board's frame
 tab             recent tasks: the last 10 you entered, the latest first; tab moves, enter, a or the
-                number enters one; inside a session of the board's tmux, Ctrl-\ opens them too, and
-                Ctrl-^ goes straight back to the last one
+                number enters one; Ctrl-\ opens them in every view, a session or a plugin in the
+                frame included, where the board takes the key; in a session that has the whole
+                terminal it opens them in a box of tmux, and Ctrl-^ goes straight back to the last one
 enter           open the task: metadata, history, session log
 tab             in an open task: pick in turn the ids of the tasks it names, shift+tab goes back,
                 enter opens the one picked, escape stops; with mouse = true in the config, a click

@@ -16,6 +16,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 ### Changed
 
 - `tab` and `Ctrl-\` on the terminal board open the recent tasks in a box over the board, the size of the popup a session opens them in, instead of on a blank screen
+- `Ctrl-\` opens the recent tasks in every view of the terminal board: over a session or a plugin in the frame, which no longer get the key, over the help, a question, the detail of a task or a line you are typing; a box that waits for a key is closed first
 
 ## [1.6.0] - 2026-12-22
 

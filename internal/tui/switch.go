@@ -116,14 +116,65 @@ func (sw switcher) lines(width, height int, now time.Time) []string {
 	return tableLines(switchColumns, nil, rows, sw.cursor-top, width)
 }
 
-// switchView is the switcher in a box at the center of the board.
+// closeRounds caps the escapes closeToTable sends: nothing on the board is that many deep.
+const closeRounds = 6
+
+// recentKey takes Ctrl-\, which opens the switcher over whatever shows, a frame too; a box that
+// waits for a key is closed first. took is false for any other key, and in the switcher, which the
+// key closes itself.
+func (m model) recentKey(msg tea.KeyMsg) (_ model, _ tea.Cmd, took bool) {
+	if msg.Type != tea.KeyCtrlBackslash || msg.Alt || m.view == viewSwitch {
+		return m, nil, false
+	}
+	m, cmd := m.closeBox()
+	if m.view != viewSwitch {
+		m.openSwitcher()
+	}
+	return m, cmd, true
+}
+
+// openSwitcher opens the switcher of recent tasks over the view shown.
+func (m *model) openSwitcher() {
+	current := ""
+	if m.view == viewEmbed && m.pluginTab == "" {
+		current = m.session.taskID
+	}
+	m.switchBack, m.view = m.view, viewSwitch
+	m.sw = newSwitcher(m.tasks, current)
+}
+
+// closeBox closes a box that waits for a key, the way escape does: the help, an answer, a y/n
+// question, the wait for an answer, or a picker.
+func (m model) closeBox() (model, tea.Cmd) {
+	switch m.view {
+	case viewNote, viewWaiting, viewPick, viewProfile:
+		next, cmd := m.key(tea.KeyMsg{Type: tea.KeyEsc})
+		return next.(model), cmd
+	}
+	return m, nil
+}
+
+// closeToTable closes what is open, one escape at a time, until the board is on its table or a
+// frame: each view, input line and select mode is closed by its own code.
+func (m model) closeToTable() (model, tea.Cmd) {
+	var cmds []tea.Cmd
+	for range closeRounds {
+		if m.view == viewEmbed || m.view == viewBoard && m.asking == "" && !m.selecting {
+			break
+		}
+		next, cmd := m.key(tea.KeyMsg{Type: tea.KeyEsc})
+		m, cmds = next.(model), append(cmds, cmd)
+	}
+	return m, tea.Batch(cmds...)
+}
+
 // switchView draws the switcher in a box over the board, the size of the popup a session opens it in:
 // 80% of the width, 60% of the height.
 func (m model) switchView() string {
 	width, height := max(34, m.width*8/10), max(8, m.height*6/10)
 	lines := m.sw.lines(width-4, max(3, height-4), time.Now()) // the border, the padding, the title and the help
 	under := m
-	under.view = viewBoard
+	under.view = m.switchBack
 	lines = append(lines, dim.Render(switchHelp))
 	for len(lines) < height-3 { // the box keeps the popup's size, whatever the number of tasks
 		lines = append(lines, "")

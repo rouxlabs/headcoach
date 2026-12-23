@@ -35,7 +35,7 @@ The same board in the browser:
 - a session or a sub-agent that loads a persona skill, such as `/reviewer`, shows it in the PERSONA column
 - the top of the board shows how much of your 5 hour and 7 day limits is used, see [Limits and cost](#limits-and-cost)
 - you enter a session with one key, leave it with another, and it keeps running
-- you go back to a session you were in lately with `tab` on the board, or `Ctrl-\` from inside a session of the board's tmux, and straight to the last one with `Ctrl-^`, the way `Ctrl-Tab` goes back to a browser tab
+- you go back to a session you were in lately with `tab` on the board, or `Ctrl-\` from any view of it and from inside a session of the board's tmux, and straight to the last one with `Ctrl-^`, the way `Ctrl-Tab` goes back to a browser tab
 - you ask a question about a session without interrupting it
 - you pin a task to the top of the board, with its sub-agents and the tasks it drives, whatever the order
 - a task can carry a timer, and closes itself when it runs out
@@ -81,7 +81,7 @@ Then:
 |---|---|
 | `j` `k`, arrows | move the cursor; `g` `G` go to the top or the bottom, `pgup` `pgdn` move a page |
 | `a` | enter the session, `Ctrl-]` comes back; on a sub-agent, its main session; with `embed = true` the session shows inside the board's frame |
-| `tab` | recent tasks, in a box over the board: the last 10 you entered, the latest first; `tab` moves, `enter`, `a` or the number enters one, see [Recent tasks](#recent-tasks) |
+| `tab` `ctrl-\` | recent tasks, in a box over the board: the last 10 you entered, the latest first; `tab` moves, `enter`, `a` or the number enters one, see [Recent tasks](#recent-tasks) |
 | `enter` | open the session: details, history, log |
 | `tab` | in an open session, pick in turn the ids of the tasks it names, such as those a coordinator created, Done ones too: `enter` opens the one picked, `shift+tab` goes back, `esc` stops; with `mouse = true`, a click opens one |
 | `q` | ask about the session without touching it |
@@ -208,7 +208,8 @@ Then:
 - the board notes when you enter a task: `a`, `hc attach`, the phone, or Go to terminal on the web board
 - `tab` on the board opens the last 10 tasks you entered, the latest first, in a box over the board
 - `tab`, `j` or the arrows move, `enter`, `a` or the number of the row, `1` to `9` then `0`, enters one, `esc` closes
-- inside a session of the board's tmux, `Ctrl-\` opens the same list in a box over the session, the cursor on the task you were in before; it needs tmux 3.2 or later
+- on the terminal board `Ctrl-\` opens the list in every view, over a session or a plugin in the frame too, which then no longer get the key; `esc` goes back to what was there, a line you were typing included, and a pick closes it
+- inside a session of the board's tmux that has the whole terminal, `Ctrl-\` opens the same list in a box over the session, the cursor on the task you were in before; it needs tmux 3.2 or later
 - `Ctrl-^`, `Ctrl-6` in most terminals, goes straight back to the task you were in before, without the list; pressed again, it comes back
 - `Ctrl-Tab` does the same as `Ctrl-^`, in a terminal that tells it from `Tab`
 - either leaves the session for that one, wherever it runs; `Ctrl-]` still comes back to where you came from

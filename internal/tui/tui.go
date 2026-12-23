@@ -228,7 +228,8 @@ type model struct {
 	mouseOn     bool // the board takes the mouse: a click on a link of the detail opens it
 	tracking    bool // the config tracks a profile: the KIND column shows by default
 
-	sw switcher // the switcher of recent tasks
+	sw         switcher // the switcher of recent tasks
+	switchBack view     // the view the switcher was opened from, which it draws over and closes to
 
 	pickTask  api.Task
 	pickBatch bool // the picker moves the ticked tasks of select mode, not pickTask
@@ -1085,6 +1086,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	if key, ok := msg.(tea.KeyMsg); ok { // before the frame gets it
+		if m, cmd, took := m.recentKey(key); took {
+			return m, cmd
+		}
 		if m, cmd, took := m.pluginKey(key); took {
 			return m, cmd
 		}
@@ -1452,17 +1456,20 @@ func (m model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case viewSwitch:
 		done, picked := m.sw.key(key)
-		if done {
-			m.view = viewBoard
+		if !done {
+			return m, nil
 		}
-		if picked != nil {
-			var left tea.Cmd
-			if m.pluginTab != "" {
-				left = m.leavePlugin()
-			}
-			return m, tea.Batch(left, m.attach(*picked, false))
+		m.view = m.switchBack
+		if picked == nil {
+			return m, nil
 		}
-		return m, nil
+		task := *picked
+		m, closed := m.closeToTable()
+		var left tea.Cmd
+		if m.pluginTab != "" {
+			left = m.leavePlugin()
+		}
+		return m, tea.Batch(closed, left, m.attach(task, false))
 	}
 	if m.asking != "" {
 		return m.typing(msg)
@@ -1766,8 +1773,8 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 	case "C":
 		m.view, m.colCursor = viewColumns, 0
 		return m, nil
-	case "tab", "ctrl+\\":
-		m.view, m.sw = viewSwitch, newSwitcher(m.tasks, "")
+	case "tab":
+		m.openSwitcher()
 		return m, nil
 	case "?":
 		m.note("Keys (any key closes)", help, nil)

@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/rouxlabs/headcoach/internal/api"
+	"github.com/rouxlabs/headcoach/internal/client"
 )
 
 // seenTasks are four tasks: two entered, b the latest, one never entered, and a hidden done one
@@ -245,4 +246,174 @@ func boxOn(t *testing.T, screen string) string {
 	}
 	t.Fatalf("no box on the screen:\n%s", screen)
 	return ""
+}
+
+var ctrlBackslash = tea.KeyMsg{Type: tea.KeyCtrlBackslash}
+
+// recentOn is a board that embeds, whose tasks were entered, with a session to attach to.
+func recentOn(t *testing.T) model {
+	t.Helper()
+	d := newDaemon(t)
+	tasks := seenTasks()
+	for i := range tasks {
+		tasks[i].Attach = []string{"/bin/sh", "-c", "sleep 30"}
+	}
+	m := loaded(t, d, tasks...)
+	m.embed = true
+	return m
+}
+
+// picked runs the command of a pick, a batch or not, and returns the embedMsg in it.
+func picked(t *testing.T, cmd tea.Cmd) embedMsg {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("the pick asks for nothing")
+	}
+	switch msg := cmd().(type) {
+	case embedMsg:
+		return msg
+	case tea.BatchMsg:
+		for _, c := range msg {
+			if c == nil {
+				continue
+			}
+			if m, ok := c().(embedMsg); ok {
+				return m
+			}
+		}
+	}
+	t.Fatal("the pick asks to enter nothing")
+	return embedMsg{}
+}
+
+// pick presses a key in the switcher and returns the model and what it asks for.
+func pick(t *testing.T, m model, key string) (model, tea.Cmd) {
+	t.Helper()
+	m, cmd := press(t, m, key)
+	if m.view == viewSwitch {
+		t.Fatalf("%s left the switcher open", key)
+	}
+	return m, cmd
+}
+
+// Over a session in the frame Ctrl-\ opens the switcher: the session does not get the key, esc gives
+// it its keys back, and a pick enters the task picked in its place.
+func TestCtrlBackslashOverASession(t *testing.T) {
+	m, s, f := embeddedModel(t, 120, 30)
+	m.tasks = seenTasks()
+	m.client, m.embed = client.New(newDaemon(t).web.URL), true
+	for i := range m.tasks {
+		m.tasks[i].Attach = []string{"/bin/sh", "-c", "sleep 30"}
+	}
+	m = send(t, m, ctrlBackslash)
+	if m.view != viewSwitch || m.session != s {
+		t.Fatalf("view %d", m.view)
+	}
+	if screen := plainText(m.View()); !strings.Contains(screen, "back to the board") || !strings.Contains(screen, "Recent tasks") {
+		t.Errorf("the switcher is not over the session:\n%s", screen)
+	}
+	m, _ = press(t, m, "j", "esc")
+	if m.view != viewEmbed {
+		t.Fatalf("esc: view %d", m.view)
+	}
+	m, _ = press(t, m, "x")
+	f.typed(t, "x")
+	if m = send(t, m, ctrlBackslash, ctrlBackslash); m.view != viewEmbed {
+		t.Fatalf("the key did not close the switcher: view %d", m.view)
+	}
+
+	m, cmd := pick(t, send(t, m, ctrlBackslash), "1")
+	msg := picked(t, cmd)
+	m = send(t, m, msg)
+	t.Cleanup(func() {
+		if m.session != nil {
+			m.session.hangUp()
+		}
+	})
+	if !s.hungUp.Load() || m.session == s || m.view != viewEmbed {
+		t.Errorf("view %d, the first client hung up %v", m.view, s.hungUp.Load())
+	}
+}
+
+// A session or a plugin that ends while the switcher is over it leaves the switcher over the table.
+func TestSwitcherOutlivesWhatItCovers(t *testing.T) {
+	m, s, _ := embeddedModel(t, 120, 30)
+	m.tasks = seenTasks()
+	m = send(t, m, ctrlBackslash, embedEndMsg{s})
+	if m.view != viewSwitch {
+		t.Fatalf("view %d", m.view)
+	}
+	_ = m.View()
+	if m, _ = press(t, m, "esc"); m.view != viewBoard {
+		t.Errorf("view %d", m.view)
+	}
+
+	m, s, _ = plugin(t)
+	m.view = viewEmbed
+	m = send(t, m, ctrlBackslash, embedEndMsg{s})
+	_ = m.View()
+	if m, _ = press(t, m, "esc"); m.view != viewBoard || m.pluginTab != "" {
+		t.Errorf("view %d, plugin %q", m.view, m.pluginTab)
+	}
+}
+
+// Over a plugin entered the switcher takes the key from the command; esc goes back to it entered,
+// and a pick leaves the plugin.
+func TestCtrlBackslashOverAPlugin(t *testing.T) {
+	m, s, f := plugin(t)
+	m.tasks = seenTasks()
+	m, _ = press(t, m, "a")
+	if m = send(t, m, ctrlBackslash); m.view != viewSwitch {
+		t.Fatalf("view %d", m.view)
+	}
+	if m, _ = press(t, m, "esc"); m.view != viewEmbed || m.session != s {
+		t.Fatalf("esc: view %d, plugin %q", m.view, m.pluginTab)
+	}
+	m, _ = press(t, m, "x")
+	f.typed(t, "x")
+	m, cmd := pick(t, send(t, m, ctrlBackslash), "enter")
+	if m.pluginTab != "" || m.session != nil || cmd == nil {
+		t.Errorf("after a pick: view %d, plugin %q", m.view, m.pluginTab)
+	}
+}
+
+// Over a typed line, the detail and the help: esc goes back, the line with its text, and a pick
+// closes what is under.
+func TestCtrlBackslashInEveryView(t *testing.T) {
+	m, _ := press(t, recentOn(t), "/", "a", "a")
+	m = send(t, m, ctrlBackslash)
+	if m.view != viewSwitch || !strings.Contains(plainText(m.View()), "> aa") {
+		t.Fatalf("view %d, the line is not under the switcher", m.view)
+	}
+	if m, _ = press(t, m, "esc"); m.view != viewBoard || m.asking != "filter" || m.input.Value() != "aa" {
+		t.Fatalf("esc: view %d, line %q %q", m.view, m.asking, m.input.Value())
+	}
+	m, cmd := pick(t, send(t, m, ctrlBackslash), "enter")
+	if m.view != viewBoard || m.asking != "" || cmd == nil {
+		t.Errorf("a pick: view %d, line %q", m.view, m.asking)
+	}
+
+	for name, keys := range map[string][]string{"detail": {"enter"}, "schedules": {"S"}, "select": {"v", " "}} {
+		m, _ = press(t, recentOn(t), keys...)
+		view, selecting := m.view, m.selecting
+		m = send(t, m, ctrlBackslash)
+		if m, _ = press(t, m, "esc"); m.view != view || m.selecting != selecting {
+			t.Errorf("%s: esc gave view %d", name, m.view)
+		}
+		m, cmd = pick(t, send(t, m, ctrlBackslash), "enter")
+		if m.view != viewBoard || m.selecting || cmd == nil {
+			t.Errorf("%s: a pick gave view %d, selecting %v", name, m.view, m.selecting)
+		}
+	}
+
+	m, _ = press(t, recentOn(t), "?")
+	if m = send(t, m, ctrlBackslash); m.view != viewSwitch || m.switchBack != viewBoard {
+		t.Errorf("from the help: view %d over %d", m.view, m.switchBack)
+	}
+	m = recentOn(t)
+	ran := false
+	m.note("Park", "Park it?  y / n", func() tea.Cmd { ran = true; return nil })
+	if m = send(t, m, ctrlBackslash); m.view != viewSwitch || m.switchBack != viewBoard || ran {
+		t.Errorf("from a question: view %d, answered %v", m.view, ran)
+	}
 }

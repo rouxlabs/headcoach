@@ -537,7 +537,12 @@ func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 // leaveEmbed goes back to the board, on the row of the session that was shown, and polls it.
 func (m model) leaveEmbed() (model, tea.Cmd) {
 	m.jump = m.session.taskID
-	m.session, m.view = nil, viewBoard
+	m.session = nil
+	if m.view == viewSwitch { // the switcher stays, over the table from now on
+		m.switchBack = viewBoard
+	} else {
+		m.view = viewBoard
+	}
 	m.rebuild()
 	return m, m.poll()
 }

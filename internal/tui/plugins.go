@@ -107,6 +107,9 @@ func (m *model) leavePlugin() tea.Cmd {
 	if m.noteBack == viewEmbed { // a note opened over the plugin closes on the board
 		m.noteBack = viewBoard
 	}
+	if m.switchBack == viewEmbed { // so does the switcher
+		m.switchBack = viewBoard
+	}
 	if i < 0 {
 		return nil
 	}
@@ -196,8 +199,8 @@ func (m model) watchKey(key string) (tea.Model, tea.Cmd) {
 		m.view = viewEmbed
 	case "?":
 		m.note("Keys (any key closes)", help, nil)
-	case "tab", "ctrl+\\":
-		m.view, m.sw = viewSwitch, newSwitcher(m.tasks, "")
+	case "tab":
+		m.openSwitcher()
 	}
 	return m, cmd
 }
