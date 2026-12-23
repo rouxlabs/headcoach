@@ -8,6 +8,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 - `embed = true` in the config shows the session `a` enters inside the terminal board's frame, under the header and above the bottom line, instead of handing it the whole terminal; the header shows the session's task, profile, repo and branch, Claude Code's status line and mode line move into the frame's borders, and `Ctrl-]` comes back to the board
 
+### Changed
+
+- `tab` and `Ctrl-\` on the terminal board open the recent tasks in a box over the board, the size of the popup a session opens them in, instead of on a blank screen
+
 ## [1.6.0] - 2026-12-22
 
 See only one profile's tasks: the board gets a tab per profile, `[` and `]` on the terminal board or a click on the web board. A task can say what drives it, a merge request, a todo, an open question or the tasks it leads, and `tracked` marks the ones that say nothing. With `spotify = true` the terminal board shows the track Spotify plays and steers it with `<`, `=` and `>`, or a click on its buttons with `mouse = true`.

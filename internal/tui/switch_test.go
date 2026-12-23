@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/rouxlabs/headcoach/internal/api"
 )
@@ -146,7 +147,8 @@ func TestTabOpensTheSwitcherOverTheBoard(t *testing.T) {
 	if m.view != viewSwitch {
 		t.Fatalf("tab opened view %d", m.view)
 	}
-	view := m.View()
+	screen := m.View()
+	view := boxOn(t, screen)
 	for _, piece := range []string{"Recent tasks", "bbbb0001", "aaaa0001", "esc closes"} {
 		if !strings.Contains(view, piece) {
 			t.Errorf("the switcher lacks %q:\n%s", piece, view)
@@ -157,6 +159,17 @@ func TestTabOpensTheSwitcherOverTheBoard(t *testing.T) {
 	}
 	if strings.Index(view, "bbbb0001") > strings.Index(view, "aaaa0001") {
 		t.Errorf("the latest is not first:\n%s", view)
+	}
+	// The board stays in sight around the box, as a session does around the switcher's popup.
+	lines := strings.Split(screen, "\n")
+	if len(lines) != m.height || !strings.HasPrefix(escapes.ReplaceAllString(lines[0], ""), "Board:") ||
+		!strings.Contains(escapes.ReplaceAllString(lines[len(lines)-1], ""), "tokens") {
+		t.Errorf("the board is not around the switcher:\n%s", screen)
+	}
+	for _, line := range lines {
+		if w := lipgloss.Width(line); w > m.width {
+			t.Errorf("a line is %d wide, the screen %d: %q", w, m.width, escapes.ReplaceAllString(line, ""))
+		}
 	}
 
 	// esc closes it; Ctrl-\ opens it too, and enter goes into the task, the way a does.
@@ -204,4 +217,32 @@ func TestThePopupSwitcher(t *testing.T) {
 	if next.(popup).err != down || cmd == nil {
 		t.Error("the popup lost the error of the daemon")
 	}
+}
+
+// boxOn is the text inside the box drawn over a screen: the rows from its top border to its bottom
+// one, cut to its columns.
+func boxOn(t *testing.T, screen string) string {
+	t.Helper()
+	var out []string
+	from, to := -1, -1
+	for _, line := range strings.Split(screen, "\n") {
+		runes := []rune(escapes.ReplaceAllString(line, ""))
+		if from < 0 {
+			if i := strings.Index(string(runes), "╭"); i >= 0 {
+				from = len([]rune(string(runes)[:i]))
+				to = len([]rune(string(runes)[:strings.Index(string(runes), "╮")]))
+			} else {
+				continue
+			}
+		}
+		if to >= len(runes) {
+			t.Fatalf("a row of the box is cut: %q", string(runes))
+		}
+		out = append(out, string(runes[from:to+1]))
+		if runes[from] == '╰' {
+			return strings.Join(out, "\n")
+		}
+	}
+	t.Fatalf("no box on the screen:\n%s", screen)
+	return ""
 }
