@@ -77,6 +77,10 @@ func embeddedModel(t *testing.T, width, height int) (model, *embedded, *fakeSess
 
 // The session is drawn inside the frame, under the header and above the bottom line, with its colors.
 func TestEmbedDrawsTheSessionInTheFrame(t *testing.T) {
+	// A name of this computer longer than its column would be cut.
+	was := localHost
+	localHost = func() string { return "dev@laptop" }
+	t.Cleanup(func() { localHost = was })
 	m, s, f := embeddedModel(t, 120, 24)
 	f.print(t, s, "\x1b[31mhello\x1b[0m\r\nworld")
 	lines := strings.Split(m.View(), "\n")
@@ -102,7 +106,7 @@ func TestEmbedDrawsTheSessionInTheFrame(t *testing.T) {
 	// The header keeps the board's facts, and shows the session's in place of the board's keys.
 	header := plainText(strings.Join(lines[:headerHeight], "\n"))
 	if !strings.Contains(header, "Board:") || !strings.Contains(header, "Task:    emb00001  title emb00001") ||
-		!strings.Contains(header, "Host:    "+localHost()) || !strings.Contains(header, "Repo:    repo") ||
+		!strings.Contains(header, "Host:    dev@laptop") || !strings.Contains(header, "Repo:    repo") ||
 		strings.Contains(header, "<a>") || strings.Contains(header, "attach") {
 		t.Errorf("the header of an embedded session is\n%s", header)
 	}
