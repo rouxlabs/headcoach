@@ -97,6 +97,8 @@ type talkHub struct {
 	sent   []spoken        // what you said that the master was not given yet, oldest first
 	given  []string        // prompts heard from the hook, squeezed, that the transcript has yet to show
 	open   bool            // the turn wrote text or ran a tool, and its turn_end did not go out yet
+	busy   bool            // a turn runs: it was given a prompt, and its Stop hook did not come yet
+	over   *string         // the last words of a turn the next prompt closed before its Stop hook came
 	state  talkState       // the master's state last said
 }
 
@@ -198,6 +200,7 @@ func (h *talkHub) finish() {
 // drop forgets what the reader followed: the mark moved, and nothing of the old master is said.
 func (h *talkHub) drop() {
 	h.master, h.path, h.offset, h.held, h.ending, h.ended, h.sent, h.given, h.open = "", "", 0, nil, nil, false, nil, nil, false
+	h.busy, h.over = false, nil
 	h.state = talkState{}
 }
 
@@ -334,10 +337,16 @@ func (s *Server) talkHook(payload map[string]any, taskID string) {
 		last, _ := payload["last_assistant_message"].(string)
 		h.endTurn(strings.TrimSpace(last))
 	case name == "UserPromptSubmit" && master.ID == taskID:
-		// Before the transcript has it: a turn that ended before is over first, and what is left of
-		// it is said before heard. That turn may have died with no Stop, or the prompt may be queued in
-		// a turn that goes on: no turn_end for it either way.
 		prompt, _ := payload["prompt"].(string)
+		if h.busy {
+			// Claude Code runs this hook as soon as it queues a prompt, before the master reads it: the
+			// words are taken, and heard once the transcript shows the master was given them.
+			h.queued(prompt)
+			break
+		}
+		// Before the transcript has it: the turn before is over first, and what is left of it is said
+		// before heard.
+		h.busy = true
 		h.finish()
 		h.release(false)
 		h.open = false
@@ -354,9 +363,16 @@ func (s *Server) talkHook(payload map[string]any, taskID string) {
 // endTurn says the last words of a turn with turn_end. The Stop hook can come before the transcript
 // has them: then the end waits for them, talkEndWait at most, see take and finish.
 func (h *talkHub) endTurn(last string) {
+	holds := func() bool { return h.held != nil && (last == "" || ends(last, *h.held)) }
+	over := h.over
+	h.over = nil
+	if over != nil && !holds() && (last == "" || ends(last, *over)) {
+		return // the Stop of a turn the next prompt closed already: the turn that runs goes on
+	}
+	h.busy = false
 	h.finish()
 	switch {
-	case h.held != nil && (last == "" || ends(last, *h.held)):
+	case holds():
 		h.release(true)
 	case last == "" || h.held == nil && ends(last, h.said):
 		h.say("", true)
@@ -396,7 +412,7 @@ func (s *Server) follow() *store.Task {
 	if master.ID != h.master {
 		// A new master, or the same session on a new task after a /clear: its state is said again.
 		h.drop()
-		h.master = master.ID
+		h.master, h.busy = master.ID, master.State == "running"
 	}
 	latest, err := s.st.Sessions("WHERE task_id = ? AND transcript_path != '' ORDER BY started_at DESC, rowid DESC LIMIT 1", master.ID)
 	if err != nil {
@@ -492,6 +508,7 @@ func (h *talkHub) take(piece transcript.Piece) {
 			h.ended = false // the hook told of this prompt, and closed the turn before it
 			return
 		}
+		late := h.busy && (h.held != nil || h.open) // its Stop hook may still come
 		// A new turn, or an interrupt: a turn left without a Stop is over, with or without text.
 		h.finish()
 		if h.held != nil {
@@ -499,7 +516,11 @@ func (h *talkHub) take(piece transcript.Piece) {
 		} else if h.open {
 			h.say("", true)
 		}
-		h.ended = false
+		if late {
+			said := h.said
+			h.over = &said
+		}
+		h.ended, h.busy = false, true
 		h.hear(piece.Text)
 	case "enqueued":
 		h.queued(piece.Text)
