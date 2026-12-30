@@ -124,3 +124,26 @@ func TestTreeTakesItsTeamColor(t *testing.T) {
 		t.Error("a tree does not keep its color")
 	}
 }
+
+// A theme colors the keys the header shows and the help, with keys of your own too.
+func TestTheKeysTakeTheThemesColors(t *testing.T) {
+	defer applyTheme(theme.Builtin[theme.Names[0]])
+	profile := lipgloss.ColorProfile()
+	defer lipgloss.SetColorProfile(profile)
+	lipgloss.SetColorProfile(0) // termenv.TrueColor: colours are drawn, so the test sees them
+	p := theme.Builtin["nord"]
+	p.Text, p.Muted, p.Running = "#010203", "#040506", "#070809"
+	applyTheme(p)
+	m := loaded(t, nil, task("run00001", "running", 1))
+	m.keymap = rebound(t, map[string][]string{"filter": {"f5"}, "help": {"H"}})
+	m.width, m.height = 180, 40
+	header := strings.Join(m.header(), "\n")
+	for _, want := range []string{"38;2;7;8;9m<f5>", "38;2;4;5;6mfilter"} {
+		if !strings.Contains(strings.ReplaceAll(header, "m    filter", "mfilter"), want) {
+			t.Errorf("the header lacks %q:\n%q", want, header)
+		}
+	}
+	if m, _ = press(t, m, "H"); !strings.Contains(m.View(), "38;2;1;2;3mj / k, arrows") {
+		t.Errorf("the help is not in the theme's text color:\n%q", m.View())
+	}
+}

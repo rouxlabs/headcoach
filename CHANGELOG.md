@@ -8,6 +8,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 - your own color themes, for the terminal and the web board: a file `themes/<name>.toml` next to `config.toml` sets the color of each part of the boards, from scratch or on top of a built-in theme with `extends = "nord"`, and `theme = "<name>"`, `HC_THEME` or `hc tui --theme <name>` picks it, or the Theme menu of the web board; `hc theme dump nord` prints a theme as a file to start from, see [Your own theme](README.md#your-own-theme)
 
+### Changed
+
+- the help, the questions and the answers of the terminal board take the text color of the theme, as the rest of the board does
+
 ## [1.7.0] - 2026-12-28
 
 Stay on the board while you work in a session: with `embed = true`, `a` opens the session inside the board's frame, and `Ctrl-]` comes back. Put your own tools next to your tasks: each `[[plugins]]` entry of the config adds a tab that runs a command, such as a log or a music player. `Ctrl-\` now opens the recent tasks over whatever the board shows.
