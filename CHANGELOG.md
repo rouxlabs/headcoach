@@ -4,6 +4,10 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-28
+
+Stay on the board while you work in a session: with `embed = true`, `a` opens the session inside the board's frame, and `Ctrl-]` comes back. Put your own tools next to your tasks: each `[[plugins]]` entry of the config adds a tab that runs a command, such as a log or a music player. `Ctrl-\` now opens the recent tasks over whatever the board shows.
+
 ### Added
 
 - `[[plugins]]` in the config, each with a `name` and a `command`, adds tabs to the terminal board: a tab draws its command live inside the board's frame while `[` and `]` still switch tabs, `a` or `enter` enters it, and `Ctrl-]` gives the keys back to the board; the command starts at the first visit of its tab, runs on when the tab is left, starts again when it has left by itself, and ends with the board; an optional `status` command shows its first line on the tab
@@ -171,7 +175,8 @@ The first public release of headcoach. `hc` puts every Claude Code session on on
 - `hc update`, or `u` on the board, installs the latest release, checked against its `SHA256SUMS`
 - four themes: `terminal`, `bright`, `nord` and `k9s`
 
-[Unreleased]: https://github.com/rouxlabs/headcoach/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/rouxlabs/headcoach/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/rouxlabs/headcoach/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/rouxlabs/headcoach/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/rouxlabs/headcoach/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/rouxlabs/headcoach/compare/v1.3.0...v1.4.0
