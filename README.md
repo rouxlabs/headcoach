@@ -495,7 +495,7 @@ open = "i"
 - `hc hooks install -c ~/.claude-team -c ~/.claude-personal` covers several Claude Code profiles
 - `[keys]` changes the keys of the board, see [Your own keys](#your-own-keys)
 - one `[profiles]` line per profile tells the board how to launch it
-- `theme` picks the colors of the terminal and web boards: `terminal` (follows your terminal, or the system's light or dark mode in the browser), `bright`, `nord` or `k9s`, or on the terminal board [one of your own](#your-own-theme)
+- `theme` picks the colors of the terminal and web boards: `terminal` (follows your terminal, or the system's light or dark mode in the browser), `bright`, `nord` or `k9s`, or [one of your own](#your-own-theme)
 - the Theme menu of the web board picks another one for that browser only, and `<theme> (config)` follows the config again
 - `hc tui --theme k9s` tries a theme without touching the config
 - `C` on the board saves its columns to `columns` next to the board's database, one name per line, a hidden one after a `-`
@@ -559,7 +559,9 @@ teams       = ["#C4A7E7", "#9CCFD8", "#F6C177", "#EBBCBA"]
 | `cursor_text` | the text on that bar, for a light one; `""` keeps the colors of the row |
 | `teams` | the trees of tasks that drive others, each tree one color of the list; `[]` gives them all `accent` |
 
-- a mistake in the file stops `hc` at the start, with the file, the key and what is wrong
+- the Theme menu of the web board lists your themes too: it has no cursor bar, takes its background from the theme yours `extends`, or a light or dark one that suits your `text` without one, and shows xterm's shades for 0 to 15
+- reload the page after a change of the file
+- a mistake in the file of the theme you pick stops the terminal board at the start, with the file, the key and what is wrong; the daemon writes it in its log and leaves that theme out of the menu
 - a file cannot have the name of a built-in theme
 
 ## Uninstall

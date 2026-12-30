@@ -152,6 +152,19 @@ type Meta struct {
 	PrivateTmux bool     `json:"private_tmux"`
 	// Theme is the configured color theme, which the web board starts with too.
 	Theme string `json:"theme"`
+	// Themes are the themes the user keeps in files, for the Theme menu of the web board.
+	Themes []Theme `json:"themes"`
+}
+
+// Theme is a color theme of the user, as the web board draws it: only what its file changes in the
+// built-in theme it extends.
+type Theme struct {
+	Name    string `json:"name"`
+	Extends string `json:"extends"`
+	// Colors are hex values by role, as a theme file names them.
+	Colors map[string]string `json:"colors"`
+	// Teams are the colors of the trees of tasks. Null when the file does not set them.
+	Teams []string `json:"teams"`
 }
 
 // Schedule is a schedule as the boards show it.

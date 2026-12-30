@@ -6,7 +6,7 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ### Added
 
-- your own color themes for the terminal board: a file `themes/<name>.toml` next to `config.toml` sets the color of each part of the board, from scratch or on top of a built-in theme with `extends = "nord"`, and `theme = "<name>"`, `HC_THEME` or `hc tui --theme <name>` picks it; `hc theme dump nord` prints a theme as a file to start from, see [Your own theme](README.md#your-own-theme)
+- your own color themes, for the terminal and the web board: a file `themes/<name>.toml` next to `config.toml` sets the color of each part of the boards, from scratch or on top of a built-in theme with `extends = "nord"`, and `theme = "<name>"`, `HC_THEME` or `hc tui --theme <name>` picks it, or the Theme menu of the web board; `hc theme dump nord` prints a theme as a file to start from, see [Your own theme](README.md#your-own-theme)
 
 ## [1.7.0] - 2026-12-28
 
