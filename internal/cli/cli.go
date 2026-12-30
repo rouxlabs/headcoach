@@ -30,6 +30,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/limits"
 	"github.com/rouxlabs/headcoach/internal/sh"
 	"github.com/rouxlabs/headcoach/internal/store"
+	"github.com/rouxlabs/headcoach/internal/theme"
 	"github.com/rouxlabs/headcoach/internal/tmux"
 	"github.com/rouxlabs/headcoach/internal/transcript"
 	"github.com/rouxlabs/headcoach/internal/tui"
@@ -119,7 +120,7 @@ func init() {
 	task := "<task>"
 	commands = []command{
 		{name: "tui", help: "open the terminal board (the default)", run: cmdTUI, flags: []flag{
-			{name: "theme", short: "t", value: true, help: "color theme: " + strings.Join(tui.ThemeNames, ", ")},
+			{name: "theme", short: "t", value: true, help: "color theme: " + strings.Join(theme.Names, ", ") + ", or one of your own: themes/<name>.toml next to the config file"},
 		}},
 		{name: "ls", help: "list tasks as a tree", run: cmdLs, flags: []flag{
 			{name: "all", short: "a", help: "include done tasks"},

@@ -132,6 +132,9 @@ func Path() string {
 	return filepath.Join(xdg("XDG_CONFIG_HOME", ".config"), "headcoach", "config.toml")
 }
 
+// ThemesDir holds the color themes of the user, a file each, next to the config file.
+func ThemesDir() string { return filepath.Join(filepath.Dir(Path()), "themes") }
+
 // StateDir holds the database, the daemon log and the board's tmux socket.
 func StateDir() string { return dir("HC_STATE_DIR", "XDG_STATE_HOME", ".local/state") }
 

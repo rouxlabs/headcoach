@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -8,15 +10,14 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/rouxlabs/headcoach/internal/api"
+	"github.com/rouxlabs/headcoach/internal/config"
 	"github.com/rouxlabs/headcoach/internal/format"
+	"github.com/rouxlabs/headcoach/internal/theme"
 )
 
 func TestSetTheme(t *testing.T) {
-	defer applyTheme(themes[ThemeNames[0]])
-	for _, name := range ThemeNames {
-		if _, known := themes[name]; !known {
-			t.Errorf("ThemeNames lists %q but themes does not define it", name)
-		}
+	defer applyTheme(theme.Builtin[theme.Names[0]])
+	for _, name := range theme.Names {
 		if err := setTheme(name); err != nil {
 			t.Errorf("setTheme(%q): %v", name, err)
 		}
@@ -34,8 +35,28 @@ func TestSetTheme(t *testing.T) {
 	}
 }
 
+func TestSetThemeTakesTheUsersFile(t *testing.T) {
+	defer applyTheme(theme.Builtin[theme.Names[0]])
+	t.Setenv("HC_CONFIG", filepath.Join(t.TempDir(), "config.toml"))
+	if err := os.MkdirAll(config.ThemesDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config.ThemesDir(), "dusk.toml"), []byte("extends = \"nord\"\nrunning = \"#ff8800\""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := setTheme("dusk"); err != nil {
+		t.Fatal(err)
+	}
+	if got := stateStyles["running"].GetForeground(); got != lipgloss.Color("#ff8800") {
+		t.Errorf("running is drawn in %v, want the color of the file", got)
+	}
+	if got := stateStyles["parked"].GetForeground(); got != lipgloss.Color("#8FBCBB") {
+		t.Errorf("parked is drawn in %v, want nord's", got)
+	}
+}
+
 func TestADoneRowStaysReadableOnTheCursorBar(t *testing.T) {
-	defer applyTheme(themes[ThemeNames[0]])
+	defer applyTheme(theme.Builtin[theme.Names[0]])
 	profile := lipgloss.ColorProfile()
 	defer lipgloss.SetColorProfile(profile)
 	lipgloss.SetColorProfile(0) // termenv.TrueColor: colours are drawn, so the test sees them
@@ -56,7 +77,7 @@ func TestADoneRowStaysReadableOnTheCursorBar(t *testing.T) {
 }
 
 func TestALitRowKeepsItsGreenOnTheCursorBar(t *testing.T) {
-	defer applyTheme(themes[ThemeNames[0]])
+	defer applyTheme(theme.Builtin[theme.Names[0]])
 	profile := lipgloss.ColorProfile()
 	defer lipgloss.SetColorProfile(profile)
 	lipgloss.SetColorProfile(0) // termenv.TrueColor: colours are drawn, so the test sees them
@@ -65,7 +86,7 @@ func TestALitRowKeepsItsGreenOnTheCursorBar(t *testing.T) {
 	}
 	columns := []column{{name: "STATE"}}
 	under := tableLines(columns, nil, [][]cell{{c("Done", glowStyles[0])}}, 0, 40)[1]
-	green, dark := "38;5;"+themes["k9s"].done, "38;5;"+themes["k9s"].cursorText
+	green, dark := "38;5;"+theme.Builtin["k9s"].Done, "38;5;"+theme.Builtin["k9s"].CursorText
 	if !strings.Contains(under, green) || strings.Contains(under, dark+";") {
 		t.Errorf("a lit row under the cursor is drawn %q, want the green %s, not the dark %s", under, green, dark)
 	}
@@ -74,7 +95,7 @@ func TestALitRowKeepsItsGreenOnTheCursorBar(t *testing.T) {
 // The tree of a task that drives others takes a color of its own, the same on every line of it, picked
 // from the task at its top; the ids keep the color of the text.
 func TestTreeTakesItsTeamColor(t *testing.T) {
-	defer applyTheme(themes[ThemeNames[0]])
+	defer applyTheme(theme.Builtin[theme.Names[0]])
 	profile := lipgloss.ColorProfile()
 	defer lipgloss.SetColorProfile(profile)
 	lipgloss.SetColorProfile(0) // termenv.TrueColor: colours are drawn, so the test sees them
@@ -99,7 +120,7 @@ func TestTreeTakesItsTeamColor(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(teamStyle("boss0001"), team) || len(teamStyles) != len(themes["bright"].teams) {
+	if !reflect.DeepEqual(teamStyle("boss0001"), team) || len(teamStyles) != len(theme.Builtin["bright"].Teams) {
 		t.Error("a tree does not keep its color")
 	}
 }

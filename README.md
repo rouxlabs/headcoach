@@ -495,7 +495,7 @@ open = "i"
 - `hc hooks install -c ~/.claude-team -c ~/.claude-personal` covers several Claude Code profiles
 - `[keys]` changes the keys of the board, see [Your own keys](#your-own-keys)
 - one `[profiles]` line per profile tells the board how to launch it
-- `theme` picks the colors of the terminal and web boards: `terminal` (follows your terminal, or the system's light or dark mode in the browser), `bright`, `nord` or `k9s`
+- `theme` picks the colors of the terminal and web boards: `terminal` (follows your terminal, or the system's light or dark mode in the browser), `bright`, `nord` or `k9s`, or on the terminal board [one of your own](#your-own-theme)
 - the Theme menu of the web board picks another one for that browser only, and `<theme> (config)` follows the config again
 - `hc tui --theme k9s` tries a theme without touching the config
 - `C` on the board saves its columns to `columns` next to the board's database, one name per line, a hidden one after a `-`
@@ -513,6 +513,53 @@ open = "i"
 - `key = "f2"` in a `[[plugins]]` entry gives the plugin a key of its own, `f1` to `f12`, or `ctrl-` and a letter other than `c`, `q`, `h`, `i`, `j` and `m`, each plugin its own; in every view of the board it goes to the plugin and enters it, and pressed there again it goes back to where you were: the session, the other plugin, the table, the detail of a task, or the line you were typing, with its text; a box that waits for a key, such as the help or a question, is closed first; the tab and the line under a frame show it, and with `mouse = true` a click on that line presses it; leave the plugin another way, such as by a click on a tab, and the line or select mode you came from is closed; in a session that has the whole terminal the board sees no key, so it does nothing there; a `ctrl-` key is taken away from the session in the frame and from another plugin, which no longer get it
 - `graphics = true` in a `[[plugins]]` entry passes the images its command draws with the [kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/) on to your terminal, which has to speak it and draw its Unicode placeholders, as kitty does; in tmux it needs `set -g allow-passthrough on`, which passes a picture on only while the board's pane is in sight, or `all`, which always does; the command finds `HC_GRAPHICS=kitty` in its environment; only graphics sequences with `q=2`, each piece of an image included, and the data in the sequence itself (no `t`, or `t=d`) pass, and one that shows a picture, `a=T` or `a=p`, only with `U=1`, so a command draws with placeholder cells; the plugins with the key share the terminal's image ids
 - a `--dir` folder that does not exist yet is created after a y/n prompt
+
+### Your own theme
+
+- a theme is a file, `themes/<name>.toml` next to `config.toml`: this one, `~/.config/headcoach/themes/dusk.toml`, is the theme `dusk`
+
+```toml
+extends = "nord"          # start from a built-in theme, and change only some colors
+
+text        = "#E0DEF4"
+muted       = "#908CAA"
+heading     = "#F6C177"
+accent      = "#C4A7E7"
+alarm       = "#EB6F92"
+warm        = "#F6C177"
+running     = "#9CCFD8"
+needs       = "#F6C177"
+review      = "#EBBCBA"
+done        = "#7FB28A"
+parked      = "#31A2B8"
+selected    = "#403D52"
+cursor_text = ""
+teams       = ["#C4A7E7", "#9CCFD8", "#F6C177", "#EBBCBA"]
+```
+
+- `theme = "dusk"` in the config, `HC_THEME=dusk` or `hc tui --theme dusk` picks it, like a built-in theme
+- every key is optional: a color left out is the one of the theme it `extends`, `terminal` when it extends none
+- a color is `"#RRGGBB"`, or a number: 0 to 15 for your terminal's own colors, 16 to 255 for the 256-color ones
+
+| Key | What it colors |
+| --- | --- |
+| `text` | the text; `""` is your terminal's own color |
+| `muted` | what matters less: hints, tasks in Backlog and Done; `""` is faint text |
+| `heading` | the headings of the tables; `""` follows `text` |
+| `accent` | the labels and the logo of the header, the border of the input box, links, your own words in a session's log |
+| `alarm` | errors, failed tests, a usage limit or a context window almost full |
+| `warm` | a usage limit or a context window filling up |
+| `running` | tasks in Running, the keys the header shows, the borders of the tables |
+| `needs` | tasks in Needs me, a message from another agent |
+| `review` | tasks in Review |
+| `done` | what went well: a task that just finished, passed tests, a limit with room left, Claude's words in a log |
+| `parked` | tasks in Parked, the title of a table |
+| `selected` | the bar under the cursor |
+| `cursor_text` | the text on that bar, for a light one; `""` keeps the colors of the row |
+| `teams` | the trees of tasks that drive others, each tree one color of the list; `[]` gives them all `accent` |
+
+- a mistake in the file stops `hc` at the start, with the file, the key and what is wrong
+- a file cannot have the name of a built-in theme
 
 ## Uninstall
 
@@ -545,6 +592,7 @@ open = "i"
 - `internal/cli`: the commands
 - `internal/tui`: the terminal board
 - `internal/keys`: the actions of the board and the keys that do them
+- `internal/theme`: the color themes, built-in and from files
 - `internal/install`: the hooks in `settings.json` and the login service
 - `internal/tmux`: everything that touches tmux
 - `internal/herdr`: everything that touches Herdr

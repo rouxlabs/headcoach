@@ -38,7 +38,8 @@ ask_model = "haiku"
 # test_pattern = '\b(make (check|test)|go test|cargo test|pytest|tox|(npm|pnpm|yarn|bun) (run )?test|mvn (verify|test)|gradlew? (check|test)|ctest|rspec|phpunit)\b'
 
 # Color theme of the terminal and web boards: terminal (follows your terminal colors, or the system's
-# light or dark mode in the browser), bright, nord or k9s.
+# light or dark mode in the browser), bright, nord or k9s, or on the terminal board one of your own: dusk is
+# the file themes/dusk.toml next to this one, see "Your own theme" in the README.
 # Try one with: hc tui --theme k9s, or with the Theme menu of the web board, which only that browser keeps
 theme = "terminal"
 
