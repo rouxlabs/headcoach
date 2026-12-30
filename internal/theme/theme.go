@@ -213,3 +213,17 @@ func color(value any) (string, error) {
 	}
 	return "", fmt.Errorf("%#v is not a color: \"#RRGGBB\", or a number from 0 to 255", value)
 }
+
+// Dump writes a palette as a theme file, every role in it.
+func Dump(p Palette) string {
+	var b strings.Builder
+	for _, r := range roles {
+		fmt.Fprintf(&b, "%-11s = %q\n", r.key, *r.color(&p))
+	}
+	teams := make([]string, len(p.Teams))
+	for i, c := range p.Teams {
+		teams[i] = strconv.Quote(c)
+	}
+	fmt.Fprintf(&b, "%-11s = [%s]\n", "teams", strings.Join(teams, ", "))
+	return b.String()
+}

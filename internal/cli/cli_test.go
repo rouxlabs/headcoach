@@ -1210,6 +1210,30 @@ func TestHooksAndConfig(t *testing.T) {
 	}
 }
 
+func TestThemeDump(t *testing.T) {
+	f := newFixture(t)
+	out := f.ok("theme", "dump", "nord")
+	if !strings.Contains(out, "accent      = \"#88C0D0\"\n") || !strings.Contains(out, "cursor_text = \"\"\n") {
+		t.Errorf("theme dump printed %q", out)
+	}
+	if err := os.MkdirAll(config.ThemesDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config.ThemesDir(), "dusk.toml"), []byte("extends = \"nord\"\naccent = 214\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.ok("theme", "dump", "dusk"); got != strings.Replace(out, "#88C0D0", "214", 1) {
+		t.Errorf("the dump of a user's theme is %q", got)
+	}
+	var stdout, stderr strings.Builder
+	if code := Main([]string{"theme", "dump", "plasma"}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), `unknown theme "plasma"`) {
+		t.Errorf("an unknown theme: %d %q", code, stderr.String())
+	}
+	if code := Main([]string{"theme", "show", "nord"}, &stdout, &stderr); code != 2 {
+		t.Errorf("an unknown action exits %d, want 2", code)
+	}
+}
+
 func TestServiceStatusAndAMissingDaemon(t *testing.T) {
 	f := newFixture(t)
 	out := f.ok("service")

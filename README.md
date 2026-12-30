@@ -538,6 +538,7 @@ teams       = ["#C4A7E7", "#9CCFD8", "#F6C177", "#EBBCBA"]
 ```
 
 - `theme = "dusk"` in the config, `HC_THEME=dusk` or `hc tui --theme dusk` picks it, like a built-in theme
+- `mkdir -p ~/.config/headcoach/themes && hc theme dump nord > ~/.config/headcoach/themes/mine.toml` writes a theme with all its colors, to start from
 - every key is optional: a color left out is the one of the theme it `extends`, `terminal` when it extends none
 - a color is `"#RRGGBB"`, or a number: 0 to 15 for your terminal's own colors, 16 to 255 for the 256-color ones
 

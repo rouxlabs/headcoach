@@ -103,3 +103,19 @@ func TestAnUnknownThemeSaysWhereToPutIt(t *testing.T) {
 		t.Errorf("an unknown theme does not say where themes go: %v", err)
 	}
 }
+
+func TestADumpReadsBackAsTheSameTheme(t *testing.T) {
+	for _, name := range Names {
+		dir := write(t, "copy", Dump(Builtin[name]))
+		if p, err := Find(dir, "copy"); err != nil || !reflect.DeepEqual(p, Builtin[name]) {
+			t.Errorf("the dump of %s reads back as %+v, %v", name, p, err)
+		}
+	}
+}
+
+// A role added to Palette needs a key in the files, or a dump would lose it.
+func TestEveryColorHasAKey(t *testing.T) {
+	if n := reflect.TypeFor[Palette]().NumField(); n != len(roles)+1 {
+		t.Errorf("Palette has %d colors, a theme file %d keys", n, len(roles)+1)
+	}
+}
