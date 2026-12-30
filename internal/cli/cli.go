@@ -26,6 +26,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/format"
 	"github.com/rouxlabs/headcoach/internal/herdr"
 	"github.com/rouxlabs/headcoach/internal/install"
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/limits"
 	"github.com/rouxlabs/headcoach/internal/sh"
 	"github.com/rouxlabs/headcoach/internal/store"
@@ -198,7 +199,7 @@ func init() {
 		{name: "hooks", args: "[install|uninstall|print]", help: "connect Claude Code to the board", max: 1, run: cmdHooks, flags: []flag{
 			{name: "config-dir", short: "c", value: true, multi: true, help: "a Claude Code config directory; repeat for several (default: $CLAUDE_CONFIG_DIR or ~/.claude)"},
 		}},
-		{name: "config", args: "[init]", help: "write a commented config file if there is none", max: 1, run: cmdConfig},
+		{name: "config", args: "[init | keys]", help: "write a commented config file if there is none; keys lists what [keys] in it can set, with the keys now", max: 1, run: cmdConfig},
 		{name: "service", args: "[install|uninstall|restart|status]", help: "run the daemon at login", max: 1, run: cmdService},
 		{name: "restart", help: "restart the daemon service", run: cmdRestart},
 		{name: "update", help: "replace hc with the latest release, checked against its SHA256SUMS", run: cmdUpdate, flags: []flag{
@@ -1324,8 +1325,12 @@ func cmdHooks(e *env, p parsed) error {
 }
 
 func cmdConfig(e *env, p parsed) error {
-	if _, err := choice(p, "init", "init"); err != nil {
+	action, err := choice(p, "init", "init", "keys")
+	if err != nil {
 		return err
+	}
+	if action == "keys" {
+		return listKeys(e)
 	}
 	path, created, err := install.InitConfig()
 	if err != nil {
@@ -1335,6 +1340,23 @@ func cmdConfig(e *env, p parsed) error {
 		e.printf("wrote %s\n", path)
 	} else {
 		e.printf("kept the existing %s\n", path)
+	}
+	return nil
+}
+
+// listKeys prints the actions of [keys] in the config, with the keys they have now.
+func listKeys(e *env) error {
+	cfg, err := config.Load("")
+	if err != nil {
+		return err
+	}
+	e.printf("%-16s %-20s %s\n", "ACTION", "KEYS", "WHAT IT DOES")
+	for _, b := range keys.Bindings {
+		var now []string
+		for _, k := range cfg.Keys.Of(b.Action) {
+			now = append(now, string(k))
+		}
+		e.printf("%-16s %-20s %s\n", b.Action, orDash(strings.Join(now, " ")), b.Does)
 	}
 	return nil
 }

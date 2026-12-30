@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 // Profile is one way to launch Claude Code, for example one per account.
@@ -34,9 +37,32 @@ type Plugin struct {
 	Key string `toml:"key"`
 }
 
-// pluginKeys are the keys a plugin can have: not ctrl-c and ctrl-q, which quit the board, nor ctrl-h,
-// ctrl-i, ctrl-j and ctrl-m, which to a terminal are backspace, tab and enter.
-var pluginKeys = regexp.MustCompile(`^(f([1-9]|1[0-2])|ctrl-[abd-gk-ln-pr-z])$`)
+// pluginKey tells whether a plugin can have the key: f1 to f12, or ctrl- and a letter, but ctrl-q, which
+// quits the board.
+func pluginKey(name string) bool {
+	k, err := keys.Parse(name)
+	last := name[len(name)-1]
+	return err == nil && k.Chord() && k != "ctrl-q" && (name[0] == 'f' || last >= 'a' && last <= 'z')
+}
+
+// keyNames are the keys of an action in the file: one, or a list of them.
+type keyNames []string
+
+func (k *keyNames) UnmarshalTOML(value any) error {
+	list, ok := value.([]any)
+	if !ok {
+		list = []any{value}
+	}
+	*k = keyNames{}
+	for _, one := range list {
+		name, ok := one.(string)
+		if !ok {
+			return fmt.Errorf("%v is not a key: write one as \"a\", or several as [\"a\", \"enter\"]", one)
+		}
+		*k = append(*k, name)
+	}
+	return nil
+}
 
 // Config holds every setting, with its default when the file does not set it.
 type Config struct {
@@ -79,6 +105,8 @@ type Config struct {
 	Spotify bool
 	// Embed draws a session the terminal board enters inside its frame, instead of handing it the terminal.
 	Embed bool
+	// Keys says which keys do what, on the terminal board and to leave a session.
+	Keys keys.Map
 }
 
 func xdg(env, fallback string) string {
@@ -152,6 +180,8 @@ type file struct {
 	Tracked        []string          `toml:"tracked"`
 	Spotify        *bool             `toml:"spotify"`
 	Embed          *bool             `toml:"embed"`
+
+	Keys map[string]keyNames `toml:"keys"`
 }
 
 // Load reads the config file at path, or at Path() when path is empty. A missing file is not an error.
@@ -209,6 +239,9 @@ func Load(path string) (*Config, error) {
 		cfg.Tracked = raw.Tracked
 		set(&cfg.Spotify, raw.Spotify)
 		set(&cfg.Embed, raw.Embed)
+		if err := cfg.readKeys(raw.Keys); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, inFile(path, err))
+		}
 	}
 	if theme := os.Getenv("HC_THEME"); theme != "" {
 		cfg.Theme = theme
@@ -226,6 +259,55 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+// readKeys takes the keys of the file. The key of a plugin works in every view: no action can have it.
+func (c *Config) readKeys(names map[string]keyNames) error {
+	set := make(map[string][]string, len(names))
+	for action, ks := range names {
+		set[action] = ks
+	}
+	var err error
+	if c.Keys, err = keys.Read(set); err != nil {
+		return err
+	}
+	for _, p := range c.Plugins {
+		// An action left on its default keys gives way to the plugin.
+		if a := c.Keys.Owner(keys.Key(p.Key)); a != "" {
+			return keys.Mistake(a, "%q is the key of both %s and the plugin %q: give one of them another key", p.Key, a, p.Name)
+		}
+	}
+	return nil
+}
+
+var (
+	tableLine = regexp.MustCompile(`^\s*\[+\s*([^\]]*?)\s*\]+\s*(#.*)?$`)
+	keyLine   = regexp.MustCompile(`^\s*([\w\-."' ]+?)\s*=`)
+	unquote   = strings.NewReplacer(`"`, "", "'", "", " ", "")
+)
+
+// inFile adds to a mistake about the keys the line of the file it is on.
+func inFile(path string, err error) error {
+	var mistake *keys.Error
+	raw, readErr := os.ReadFile(path)
+	if !errors.As(err, &mistake) || readErr != nil {
+		return err
+	}
+	table := ""
+	for i, line := range strings.Split(string(raw), "\n") {
+		if t := tableLine.FindStringSubmatch(line); t != nil {
+			table = unquote.Replace(t[1]) + "."
+			continue
+		}
+		k := keyLine.FindStringSubmatch(line)
+		if k == nil {
+			continue
+		}
+		if name := table + unquote.Replace(k[1]); name == "keys."+mistake.Action || name == "keys" {
+			return fmt.Errorf("line %d: %w", i+1, err)
+		}
+	}
+	return err
+}
+
 // checkPlugins refuses a plugin that cannot run, or whose tab would read as another one.
 func (c *Config) checkPlugins() error {
 	seen, keys := map[string]bool{}, map[string]string{}
@@ -239,7 +321,7 @@ func (c *Config) checkPlugins() error {
 			return fmt.Errorf("two plugins are named %q", p.Name)
 		case p.Name == "All" || c.HasProfile(p.Name):
 			return fmt.Errorf("plugin %q has the name of another tab", p.Name)
-		case p.Key != "" && !pluginKeys.MatchString(p.Key):
+		case p.Key != "" && !pluginKey(p.Key):
 			return fmt.Errorf("plugin %q cannot have the key %q: f1 to f12, or ctrl- and a letter other than c, q, h, i, j and m", p.Name, p.Key)
 		case p.Key != "" && keys[p.Key] != "":
 			return fmt.Errorf("plugins %q and %q have the same key %q", keys[p.Key], p.Name, p.Key)

@@ -26,6 +26,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/config"
 	"github.com/rouxlabs/headcoach/internal/herdr"
 	"github.com/rouxlabs/headcoach/internal/install"
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/server"
 	"github.com/rouxlabs/headcoach/internal/sh"
 	"github.com/rouxlabs/headcoach/internal/store"
@@ -1377,5 +1378,29 @@ func TestServeClosesTheStateToOthers(t *testing.T) {
 		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != want {
 			t.Errorf("%s: %v, %v", path, info, err)
 		}
+	}
+}
+
+// hc config keys lists every action with the keys the config gives it, and tells a mistake with its line.
+func TestConfigKeys(t *testing.T) {
+	f := newFixture(t)
+	path := filepath.Join(f.tmp, "config.toml")
+	if err := os.WriteFile(path, []byte("[keys]\ndetach = [\"ctrl-q\", \"f2\"]\npin = []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := f.ok("config", "keys")
+	for _, want := range []string{"detach           ctrl-q f2 ", "attach           a ", "pin              - "} {
+		if !strings.Contains(out, "\n"+want) {
+			t.Errorf("hc config keys lacks %q:\n%s", want, out)
+		}
+	}
+	if n := strings.Count(out, "\n"); n != len(keys.Bindings)+1 {
+		t.Errorf("hc config keys prints %d lines for %d actions", n, len(keys.Bindings))
+	}
+	if err := os.WriteFile(path, []byte("[keys]\nattach = \"r\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := f.hc("config", "keys"); code != 1 || !strings.Contains(errOut, `line 2: "r" is the key of both attach and reply`) {
+		t.Errorf("a bad config gave %d %q", code, errOut)
 	}
 }
