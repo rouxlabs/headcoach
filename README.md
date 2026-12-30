@@ -112,6 +112,96 @@ Then:
 | `?` | help |
 | `Q` | quit |
 
+These are the default keys: [Your own keys](#your-own-keys) changes them.
+
+## Your own keys
+
+A `[keys]` table in the config gives an action another key, or several. On a German keyboard, where `Ctrl-]` is hard to type:
+
+```toml
+[keys]
+detach = "ctrl-q"
+attach = ["a", "enter"]
+open = "i"
+```
+
+- a key is a character such as `a`, `A` or `ö`, `f1` to `f12`, `ctrl-` and a letter or one of `]`, `\`, `^` and `_`, or a name: `enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `shift-tab`, and `shift-` or `ctrl-` with an arrow, `home` or `end`
+- the keys you give replace the default ones, `[]` leaves the action without a key; an action you do not name keeps its default
+- the help, the header, the lines under a frame and `hc help` show your keys
+- `hc config keys` lists every action with the keys it has now
+- a mistake stops `hc` with the line of the config and the key: an action that does not exist, a key that does not, or one key for two actions of the same view, plugin keys included
+- `detach`, `recent_anywhere`, `last_task` and `quit_anywhere` work while you type: they take `f1` to `f12` or a `ctrl-` key only, and a session no longer gets the key
+- `detach` leaves a session wherever it shows: in the board's frame, in the whole terminal, with `hc attach`, in the board's tmux and in Herdr
+- the daemon gives the board's tmux its keys: run `hc restart` after a change of `detach`, `recent_anywhere` or `last_task`, and the sessions already open take them
+- with `detach = "ctrl-q"`, `ctrl-q` on the board itself still quits, unless `quit_anywhere` gets another key
+- fixed: `ctrl-c` quits the board, the numbers pick a recent task, and the line you type in keeps `enter`, `esc`, `tab` and the arrows; a session in your own tmux is left with the keys of that tmux
+
+| Action | Default | What it does |
+|---|---|---|
+| `down` | `j` `down` | move the cursor down |
+| `up` | `k` `up` | move the cursor up |
+| `top` | `g` `home` | go to the top |
+| `bottom` | `G` `end` | go to the bottom |
+| `page_down` | `pgdown` `space` | move a page down |
+| `page_up` | `pgup` | move a page up |
+| `half_page_down` | `d` `ctrl-d` | move half a page down in an open task |
+| `half_page_up` | `u` `ctrl-u` | move half a page up in an open task |
+| `attach` | `a` | enter the session, or the plugin |
+| `detach` | `ctrl-]` | leave the session, or the plugin |
+| `recent` | `tab` | recent tasks, from the table or the tab of a plugin |
+| `recent_anywhere` | `ctrl-\` | recent tasks, from every view and from a session |
+| `last_task` | `ctrl-^` `ctrl-tab` | from a session, go straight back to the last task |
+| `open` | `enter` | open the task: details, history, log; in the other views, show it on the board |
+| `reply` | `r` | reply to the session |
+| `ask` | `q` | ask about the session |
+| `rename` | `t` | rename the task |
+| `move` | `m` | move the task to another state |
+| `park` | `p` | park the task |
+| `adopt` | `A` | adopt a session from your own tmux |
+| `start` | `s` | start or resume the session |
+| `new` | `n` | new task, or new schedule |
+| `copy` | `c` | new task in the folder of this one |
+| `delete` | `x` | delete the task, or the schedule |
+| `delete_later` | `X` | delete the task in 10 minutes, or keep it |
+| `select` | `v` | select mode |
+| `tick` | `space` | tick a task in select mode, show or hide a column |
+| `filter` | `/` | filter the tasks |
+| `clear` | `esc` | clear the filter, leave select mode, stop picking task ids |
+| `previous_tab` | `[` | previous tab |
+| `next_tab` | `]` | next tab |
+| `command` | `:` | command line |
+| `update` | `u` | install the latest release |
+| `order` | `o` | change the order of the tasks |
+| `pin` | `P` | pin or unpin the task |
+| `hide` | `h` | hide a done task, or show it again |
+| `show_done` | `d` | show or hide the hidden done tasks |
+| `schedules` | `S` | schedules |
+| `review` | `R` | review queue |
+| `team` | `w` | coordinator view, and back |
+| `columns` | `C` | columns, and back |
+| `previous_track` | `<` | previous track |
+| `play_pause` | `=` | play or pause |
+| `next_track` | `>` | next track |
+| `help` | `?` | help |
+| `quit` | `Q` | quit the board |
+| `quit_anywhere` | `ctrl-q` | quit the board from every view, but a session or a plugin |
+| `back` | `esc` `q` | close a view, a list or a question |
+| `choose` | `enter` | take what is under the cursor of a list, or the task id picked |
+| `next_task` | `tab` `ctrl-n` | next recent task |
+| `previous_task` | `shift-tab` `ctrl-p` | previous recent task |
+| `next_link` | `tab` | pick the next task id in an open task |
+| `previous_link` | `shift-tab` | pick the previous task id in an open task |
+| `yes` | `y` | yes to a question |
+| `no` | `n` | no to a question |
+| `end_sessions` | `k` | yes to a delete, and end the sessions too |
+| `pause` | `space` `p` | pause or resume a schedule |
+| `catch_up` | `c` | catch-up of a schedule on or off |
+| `run_now` | `r` | run a schedule now |
+| `open_change` | `o` | open the change of a task in the review queue |
+| `move_down` | `J` `shift-down` | move a column down |
+| `move_up` | `K` `shift-up` | move a column up |
+| `reset` | `r` | back to the default columns |
+
 ## Commands
 
 - `hc ls` lists the sessions and the limits
@@ -380,8 +470,9 @@ Then:
 - a session you started in your own tmux can only be entered from the computer
 - an app opens `wss://<board>/api/tasks/<id>/attach?cols=<n>&rows=<n>` with its device cookie
 - binary frames carry the keys to tmux and the screen back; a text frame `{"type":"resize","cols":<n>,"rows":<n>}` resizes it
-- byte `0x1d`, Ctrl-], leaves the session, and the socket closes with `Detached`
+- byte `0x1d`, Ctrl-], leaves the session, and the socket closes with `Detached`; the `detach` key of the config does too
 - byte `0x1c`, Ctrl-\, opens the switcher of [recent tasks](#recent-tasks) over the session: a pick moves the stream to that task, or ends it when the task runs in your own tmux
+- both bytes keep their meaning whatever `[keys]` says, unless it gives `ctrl-]` or `ctrl-\` to another action of a session
 - the stream carries no hint about Ctrl-], unlike `hc attach`: an app shows its own way out
 - the daemon pings an attached app every 15 seconds: one that stops answering, or is unpaired with `hc devices rm`, is hung up
 - on Android, Chrome's "Add to Home screen" installs the board as an app
@@ -402,6 +493,7 @@ Then:
 
 - `hc config init` writes `~/.config/headcoach/config.toml`, with every key explained
 - `hc hooks install -c ~/.claude-team -c ~/.claude-personal` covers several Claude Code profiles
+- `[keys]` changes the keys of the board, see [Your own keys](#your-own-keys)
 - one `[profiles]` line per profile tells the board how to launch it
 - `theme` picks the colors of the terminal and web boards: `terminal` (follows your terminal, or the system's light or dark mode in the browser), `bright`, `nord` or `k9s`
 - the Theme menu of the web board picks another one for that browser only, and `<theme> (config)` follows the config again
@@ -452,6 +544,7 @@ Then:
 - `internal/server`: the daemon, its JSON API and the web board
 - `internal/cli`: the commands
 - `internal/tui`: the terminal board
+- `internal/keys`: the actions of the board and the keys that do them
 - `internal/install`: the hooks in `settings.json` and the login service
 - `internal/tmux`: everything that touches tmux
 - `internal/herdr`: everything that touches Herdr

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 // choice is one column of the board, in the order you set, and whether the board shows it.
@@ -16,20 +18,20 @@ type choice struct {
 	shown bool
 }
 
-const columnsHelp = `j / k, arrows   move the cursor
-g / G           go to the top or the bottom
-space           show or hide the column under the cursor
-J / K           move the column down or up
-r               back to the default columns
-esc or q        back to the board
+const columnsHelp = `{down} / {up}{arrows}	move the cursor
+{top} / {bottom}	go to the top or the bottom
+{tick}	show or hide the column under the cursor
+{move_down} / {move_up}	move the column down or up
+{reset}	back to the default columns
+{back*}	back to the board
 
 TASK stays first and TITLE stays shown: the keys act on the task, and sub-agents are drawn
 in its title. Each change is saved at once, and the board keeps it after a restart.`
 
 // columnsHintKeys are the keys shown in the header of the columns view.
 var columnsHintKeys = [][]hint{
-	{{"space", "show/hide"}, {"J/K", "move"}, {"r", "default"}},
-	{{"esc", "back"}, {"?", "help"}},
+	{h(keys.Tick, "show/hide"), {"move", []keys.Action{keys.MoveDown, keys.MoveUp}, "/"}, h(keys.Reset, "default")},
+	{h(keys.Back, "back"), h(keys.Help, "help")},
 }
 
 // pinned says what keeps a column in place: TASK stays first, TITLE stays shown. Empty: nothing.
@@ -169,28 +171,28 @@ func (m *model) setLayout(layout []choice, notice string) {
 	}
 }
 
-// columnsKey handles a key on the list of columns.
-func (m model) columnsKey(key string) (tea.Model, tea.Cmd) {
+// columnsKey does an action on the list of columns.
+func (m model) columnsKey(action keys.Action) (tea.Model, tea.Cmd) {
 	last := len(m.layout) - 1
-	switch key {
-	case "Q":
+	switch action {
+	case keys.Quit:
 		return m, tea.Quit
-	case "esc", "q", "C":
+	case keys.Back:
 		m.view = viewBoard
-	case "j", "down":
+	case keys.Down:
 		m.colCursor = min(m.colCursor+1, last)
-	case "k", "up":
+	case keys.Up:
 		m.colCursor = max(m.colCursor-1, 0)
-	case "g", "home":
+	case keys.Top:
 		m.colCursor = 0
-	case "G", "end":
+	case keys.Bottom:
 		m.colCursor = last
-	case "?":
-		m.note("Column keys (any key closes)", columnsHelp, nil)
-	case "r":
+	case keys.Help:
+		m.note("Column keys (any key closes)", m.keymap.Sheet(helpWidth, columnsHelp), nil)
+	case keys.Reset:
 		m.colCursor = 0
 		m.setLayout(defaultLayout(m.tracking), "Default columns")
-	case " ":
+	case keys.Tick:
 		ch := m.layout[m.colCursor]
 		if pinned(ch.col) != "" {
 			m.say(columns[ch.col].name+" is always shown", true)
@@ -199,9 +201,9 @@ func (m model) columnsKey(key string) (tea.Model, tea.Cmd) {
 		layout := slices.Clone(m.layout)
 		layout[m.colCursor].shown = !ch.shown
 		m.setLayout(layout, "")
-	case "J", "shift+down", "K", "shift+up":
+	case keys.MoveDown, keys.MoveUp:
 		to := m.colCursor + 1
-		if key == "K" || key == "shift+up" {
+		if action == keys.MoveUp {
 			to = m.colCursor - 1
 		}
 		if to < 0 || to > last {
@@ -244,5 +246,5 @@ func (m model) columnsView() string {
 	}
 	table := tableLines([]column{{"", false}, {"COLUMN", false}, {"", false}}, nil, rows, m.colCursor-top, max(10, m.width-2))
 	title := []cell{c("columns", stateStyles["parked"].Bold(true)), c(fmt.Sprintf("[%d of %d shown]", shown, len(m.layout)), plain)}
-	return m.frame(title, table, []cell{c("space shows or hides a column, J and K move it. Each change is saved at once.", dim)})
+	return m.frame(title, table, []cell{c(m.keymap.Text("{tick} shows or hides a column, {move_down} and {move_up} move it. Each change is saved at once."), dim)})
 }

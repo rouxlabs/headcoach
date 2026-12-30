@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/creack/pty"
 	"github.com/rouxlabs/headcoach/internal/herdr"
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/tmux"
 )
 
@@ -32,6 +34,44 @@ type resize struct {
 	Rows int    `json:"rows"`
 }
 
+// The bytes an app sends for its own buttons: they leave the session and open the recent tasks whatever the
+// config says, unless it gives their key to something else in a session.
+const (
+	leaveKey  keys.Key = "ctrl-]"
+	recentKey keys.Key = `ctrl-\`
+)
+
+// leaveKeys are the keys that leave a session in Herdr, the button of an app included.
+func leaveKeys(keymap keys.Map) []keys.Key {
+	ks := slices.Clone(keymap.Of(keys.Detach))
+	if keymap.Do(keys.InSession, leaveKey) == "" {
+		ks = append(ks, leaveKey)
+	}
+	return ks
+}
+
+// appKeys puts the keys of the config, which tmux knows, in place of the bytes an app sends for its buttons.
+func appKeys(keymap keys.Map, data []byte) []byte {
+	stand := map[byte][]byte{}
+	for k, action := range map[keys.Key]keys.Action{leaveKey: keys.Detach, recentKey: keys.RecentAnywhere} {
+		if ks := keymap.Of(action); keymap.Do(keys.InSession, k) == "" && len(ks) > 0 {
+			stand[k.Bytes()[0]] = ks[0].Bytes()
+		}
+	}
+	if len(stand) == 0 {
+		return data
+	}
+	var out []byte
+	for _, b := range data {
+		if key, ok := stand[b]; ok {
+			out = append(out, key...)
+		} else {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 // attachSize reads the terminal size the client starts with, 80x24 when it says nothing sensible.
 func attachSize(r *http.Request) *pty.Winsize {
 	size := &pty.Winsize{Cols: 80, Rows: 24}
@@ -46,7 +86,7 @@ func attachSize(r *http.Request) *pty.Winsize {
 
 // attachTask takes a WebSocket into a task's session in the board's own tmux, or in Herdr: tmux attach, or
 // herdr agent attach, runs in a pseudo-terminal on this computer, and its screen goes to the client as it
-// would to a terminal. Leaving, with Ctrl-], closes the socket; closing the socket detaches.
+// would to a terminal. Leaving, with the key that leaves a session, closes the socket; closing the socket detaches.
 func (s *Server) attachTask(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	command, inHerdr, err := s.attachCommand(r)
@@ -89,7 +129,8 @@ func (s *Server) attachTask(w http.ResponseWriter, r *http.Request) {
 	// A client that leaves hangs tmux up, as a closed terminal would; tmux detaches and the session runs on.
 	// Closing the terminal is not enough: it waits for the read in progress, which waits for tmux.
 	var once sync.Once
-	var detached atomic.Bool // Ctrl-] hung a Herdr attach up
+	var detached atomic.Bool // the key that leaves hung a Herdr attach up
+	way := keys.Pattern(leaveKeys(s.cfg.Keys))
 	hangup := func() {
 		once.Do(func() {
 			_ = cmd.Process.Signal(syscall.SIGHUP)
@@ -142,10 +183,13 @@ func (s *Server) attachTask(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if kind == websocket.MessageBinary {
-				// tmux leaves on Ctrl-] by itself; Herdr is hung up, as its own detach is a prefix key.
-				typed, detach := data, false
+				// tmux leaves on its key by itself; Herdr is hung up, as its own detach is a prefix key.
+				var typed []byte
+				detach := false
 				if inHerdr {
-					typed, detach = herdr.BeforeDetach(data)
+					typed, detach = herdr.BeforeDetach(data, way)
+				} else {
+					typed = appKeys(s.cfg.Keys, data)
 				}
 				if _, err := term.Write(typed); err != nil {
 					return
@@ -215,7 +259,7 @@ func (s *Server) attachCommand(r *http.Request) ([]string, bool, error) {
 	if err := s.st.SeeTask(task.ID); err != nil {
 		return nil, false, err
 	}
-	// Without the Ctrl-] hint a terminal gets: the client has its own way out, a key of the app.
+	// Without the hint about the way out a terminal gets: the client has its own way out, a key of the app.
 	return tmux.AttachQuiet(view.Pane, s.cfg.TmuxSocket()), false, nil
 }
 

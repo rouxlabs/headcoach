@@ -982,7 +982,7 @@ func TestAttach(t *testing.T) {
 	short := strings.Fields(out)[0]
 	f.ok("attach", short)
 	socket := f.cfg.TmuxSocket()
-	want := tmux.AttachCommand("%101", socket)
+	want := tmux.AttachCommand("%101", socket, keys.Map{})
 	if len(ran) != 1 || !reflect.DeepEqual(ran[0], want) { // TMUX is not passed on
 		t.Fatalf("attach ran %v, want %v", ran, want)
 	}
@@ -1016,7 +1016,10 @@ func TestSwitch(t *testing.T) {
 		return nil
 	}
 	runAttach = func(argv, environ []string) error { ran = append(ran, argv); return nil }
-	runSwitch = func(c *client.Client, theme, from string) (*api.Task, error) { current = from; return pick, nil }
+	runSwitch = func(c *client.Client, theme string, _ keys.Map, from string) (*api.Task, error) {
+		current = from
+		return pick, nil
+	}
 	replaceClient = func(client, command string) error {
 		replaced = append(replaced, client+" "+command)
 		return nil
@@ -1038,7 +1041,7 @@ func TestSwitch(t *testing.T) {
 	// From a terminal: it enters the task picked, as hc attach does, and notes it as seen.
 	pick = &task
 	f.ok("switch")
-	if want := tmux.AttachCommand("%101", f.cfg.TmuxSocket()); len(ran) != 1 || !reflect.DeepEqual(ran[0], want) {
+	if want := tmux.AttachCommand("%101", f.cfg.TmuxSocket(), keys.Map{}); len(ran) != 1 || !reflect.DeepEqual(ran[0], want) {
 		t.Errorf("switch ran %v, want %v", ran, want)
 	}
 	if seen, _ := f.st.Task(task.ID); seen.SeenAt == 0 {
@@ -1140,7 +1143,7 @@ func TestAttachToASessionInHerdr(t *testing.T) {
 	var ran []string
 	old := runHerdrAttach
 	defer func() { runHerdrAttach = old }()
-	runHerdrAttach = func(argv []string) error { ran = argv; return nil }
+	runHerdrAttach = func(argv []string, _ []keys.Key) error { ran = argv; return nil }
 	socket := filepath.Join(f.tmp, "herdr.sock")
 	raw, _ := json.Marshal(map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "herd0001", "prompt": "x"})
 	req, _ := http.NewRequest("POST", f.url+"/api/hook", bytes.NewReader(raw))
@@ -1402,5 +1405,21 @@ func TestConfigKeys(t *testing.T) {
 	}
 	if code, _, errOut := f.hc("config", "keys"); code != 1 || !strings.Contains(errOut, `line 2: "r" is the key of both attach and reply`) {
 		t.Errorf("a bad config gave %d %q", code, errOut)
+	}
+}
+
+// The texts of the command line name the keys of the config.
+func TestTheHelpNamesTheKeysOfTheConfig(t *testing.T) {
+	f := newFixture(t)
+	if out := f.ok("help"); !strings.Contains(out, "from this terminal; Ctrl-] comes back") {
+		t.Errorf("hc help does not name the default key:\n%s", out)
+	}
+	if err := os.WriteFile(filepath.Join(f.tmp, "config.toml"), []byte("[keys]\ndetach = \"ctrl-q\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"help"}, {"attach", "--help"}} {
+		if out := f.ok(args...); !strings.Contains(out, "from this terminal; Ctrl-q comes back") {
+			t.Errorf("hc %v does not name the key of the config:\n%s", args, out)
+		}
 	}
 }

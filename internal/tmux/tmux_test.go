@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 func TestAttachCommandShowsTheWayOutAndAttachQuietDoesNot(t *testing.T) {
@@ -22,8 +24,8 @@ func TestAttachCommandShowsTheWayOutAndAttachQuietDoesNot(t *testing.T) {
 	if got := AttachQuiet("%1", "/tmp/s"); !reflect.DeepEqual(got, quiet) {
 		t.Errorf("AttachQuiet = %v, want %v", got, quiet)
 	}
-	want := append(quiet, ";", "display-message", "-d", "3000", DetachHint)
-	if got := AttachCommand("%1", "/tmp/s"); !reflect.DeepEqual(got, want) {
+	want := append(quiet, ";", "display-message", "-d", "3000", "Ctrl-] returns to where you came from, Ctrl-\\ lists the recent tasks, Ctrl-^ goes to the last one")
+	if got := AttachCommand("%1", "/tmp/s", keys.Map{}); !reflect.DeepEqual(got, want) {
 		t.Errorf("AttachCommand = %v, want %v", got, want)
 	}
 }
@@ -309,7 +311,7 @@ func TestPrivateServerBindsTheSwitcher(t *testing.T) {
 
 func TestPrivateConfLeavesAPathTmuxCannotQuoteToThePath(t *testing.T) {
 	for _, bin := range []string{"", "/opt/it's/hc", "/opt/a\nb/hc"} {
-		if conf := privateConf(bin, true); strings.Contains(conf, "HC_BIN '") || !strings.Contains(conf, "switch --popup") ||
+		if conf := privateConf(bin, true, keys.Map{}); strings.Contains(conf, "HC_BIN '") || !strings.Contains(conf, "switch --popup") ||
 			!strings.Contains(conf, "switch --last") {
 			t.Errorf("privateConf(%q) = %s", bin, conf)
 		}
@@ -324,7 +326,7 @@ func TestTheSwitcherNeedsTmux32(t *testing.T) {
 			t.Errorf("popups(%q) = %v", version, got)
 		}
 	}
-	if conf := privateConf("/opt/hc", false); conf != privateBase {
+	if conf := privateConf("/opt/hc", false, keys.Map{}); conf != privateBase+"bind-key -n 'C-]' detach-client\n" {
 		t.Errorf("without popups, the config is:\n%s", conf)
 	}
 }
@@ -408,5 +410,47 @@ func TestReplaceClientHandsOverTheClientNamed(t *testing.T) {
 	}
 	if left := clients(); len(left) != 1 || left["two"] != attached["two"] {
 		t.Errorf("clients left: %v, want two's %s", left, attached["two"])
+	}
+}
+
+// A server that runs takes the keys of a new config: the old key that leaves goes back to the session.
+func TestARunningServerTakesOtherKeys(t *testing.T) {
+	socket := privateSocket(t)
+	conf := filepath.Join(filepath.Dir(socket), "tmux.conf")
+	keymap, err := keys.Read(map[string][]string{"detach": {"ctrl-q", "f2"}, "last_task": {"ctrl-_"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Client{}).NewSession(Window{Name: "t", Command: "sleep 30", Socket: socket, Conf: conf}); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Client{Keys: keymap}).Configure(socket, conf, ""); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(socket, "", "list-keys", "-T", "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if words := strings.Fields(line); len(words) > 4 {
+			bound[words[3]] = words[4]
+		}
+	}
+	want := map[string]string{"C-q": "detach-client", "F2": "detach-client", "C-]": "", "C-^": "", "C-Tab": ""}
+	if version, _ := run("", "", "-V"); popups(version) {
+		want["C-_"], want[`C-\\`] = "set-environment", "set-environment"
+	}
+	for key, command := range want {
+		if bound[key] != command {
+			t.Errorf("%s runs %q, want %q", key, bound[key], command)
+		}
+	}
+	hint := AttachCommand("%1", socket, keymap)
+	if last := hint[len(hint)-1]; last != "Ctrl-q returns to where you came from, Ctrl-\\ lists the recent tasks, Ctrl-_ goes to the last one" {
+		t.Errorf("the hint is %q", last)
+	}
+	if !Hinted(hint) || Hinted(AttachQuiet("%1", socket)) || Hinted(nil) {
+		t.Error("the hint is not told from the rest of the command")
 	}
 }

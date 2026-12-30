@@ -15,10 +15,11 @@ import (
 	"github.com/rouxlabs/headcoach/internal/board"
 	"github.com/rouxlabs/headcoach/internal/client"
 	"github.com/rouxlabs/headcoach/internal/format"
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 // switchHelp is the line under the switcher of recent tasks.
-const switchHelp = "tab or j next, shift+tab or k back, enter, a or the number go, esc closes"
+const switchHelp = "{next_task} or {down} next, {previous_task} or {up} back, {choose}, {attach} or the number go, {back} closes"
 
 // recentMax is how many tasks the switcher lists: one key, 1 to 9 then 0, enters each.
 const recentMax = 10
@@ -64,28 +65,31 @@ func Previous(tasks []api.Task, current string) *api.Task {
 	return &sw.tasks[sw.cursor]
 }
 
-// key moves the cursor, and says whether the switcher is done: closed, or with the task picked.
-func (sw *switcher) key(key string) (done bool, picked *api.Task) {
+// key moves the cursor, and says whether the switcher is done: closed, or with the task picked. A number
+// picks its row, whatever else the config gives it to do.
+func (sw *switcher) key(action keys.Action, key keys.Key) (done bool, picked *api.Task) {
 	n := len(sw.tasks)
-	switch key {
-	case "esc", "q", "ctrl+\\":
+	if len(key) == 1 && key[0] >= '0' && key[0] <= '9' {
+		if i := (int(key[0]-'0') + 9) % 10; i < n {
+			return true, &sw.tasks[i]
+		}
+		return false, nil
+	}
+	switch action {
+	case keys.Back:
 		return true, nil
-	case "enter", "a":
+	case keys.Choose:
 		if n == 0 {
 			return true, nil
 		}
 		return true, &sw.tasks[sw.cursor]
-	case "tab", "j", "down", "ctrl+n":
+	case keys.Down:
 		if n > 0 {
 			sw.cursor = (sw.cursor + 1) % n
 		}
-	case "shift+tab", "k", "up", "ctrl+p":
+	case keys.Up:
 		if n > 0 {
 			sw.cursor = (sw.cursor + n - 1) % n
-		}
-	case "1", "2", "3", "4", "5", "6", "7", "8", "9", "0":
-		if i := (int(key[0]-'0') + 9) % 10; i < n {
-			return true, &sw.tasks[i]
 		}
 	}
 	return false, nil
@@ -120,11 +124,11 @@ func (sw switcher) lines(width, height int, now time.Time) []string {
 // closeRounds caps the escapes closeToTable sends: nothing on the board is that many deep.
 const closeRounds = 6
 
-// recentKey takes Ctrl-\, which opens the switcher over whatever shows, a frame too; a box that
+// recentKey takes the key of the recent tasks, which opens the switcher over whatever shows, a frame too; a box that
 // waits for a key is closed first. took is false for any other key, and in the switcher, which the
 // key closes itself.
 func (m model) recentKey(msg tea.KeyMsg) (_ model, _ tea.Cmd, took bool) {
-	if msg.Type != tea.KeyCtrlBackslash || msg.Alt || m.view == viewSwitch {
+	if !m.keymap.Is(keys.RecentAnywhere, keyOf(msg)) || m.view == viewSwitch {
 		return m, nil, false
 	}
 	m, cmd := m.closeBox()
@@ -150,7 +154,7 @@ func (m model) closeBox() (model, tea.Cmd) {
 		if !slices.Contains([]view{viewNote, viewWaiting, viewPick, viewProfile, viewSwitch}, m.view) {
 			break
 		}
-		next, cmd := m.key(tea.KeyMsg{Type: tea.KeyEsc})
+		next, cmd := m.leave()
 		m, cmds = next.(model), append(cmds, cmd)
 	}
 	return m, tea.Batch(cmds...)
@@ -170,7 +174,7 @@ func (m model) closeToTable() (model, tea.Cmd) {
 		if m.settled() {
 			break
 		}
-		next, cmd := m.key(tea.KeyMsg{Type: tea.KeyEsc})
+		next, cmd := m.leave()
 		m, cmds = next.(model), append(cmds, cmd)
 	}
 	return m, tea.Batch(cmds...)
@@ -183,7 +187,7 @@ func (m model) switchView() string {
 	lines := m.sw.lines(width-4, max(3, height-4), time.Now()) // the border, the padding, the title and the help
 	under := m
 	under.view = m.switchBack
-	lines = append(lines, dim.Render(switchHelp))
+	lines = append(lines, dim.Render(m.keymap.Text(switchHelp)))
 	for len(lines) < height-3 { // the box keeps the popup's size, whatever the number of tasks
 		lines = append(lines, "")
 	}
@@ -217,6 +221,7 @@ func overlay(screen, box string, width, height int) string {
 // popup is the program `hc switch` runs: the switcher alone, over the whole terminal it is given.
 type popup struct {
 	client  *client.Client
+	keymap  keys.Map
 	current string
 	sw      switcher
 	loaded  bool
@@ -245,17 +250,18 @@ func (p popup) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		p.sw, p.loaded = newSwitcher(msg.board.Tasks, p.current), true
 	case tea.KeyMsg:
-		key := msg.String()
-		if key == "ctrl+c" {
+		key := keyOf(msg)
+		if key == keys.CtrlC {
 			return p, tea.Quit
 		}
+		action := p.keymap.Do(keys.OnRecent, key)
 		if !p.loaded {
-			if key == "esc" || key == "q" {
+			if action == keys.Back {
 				return p, tea.Quit
 			}
 			return p, nil
 		}
-		if done, picked := p.sw.key(key); done {
+		if done, picked := p.sw.key(action, key); done {
 			p.picked = picked
 			return p, tea.Quit
 		}
@@ -271,16 +277,16 @@ func (p popup) View() string {
 	for _, line := range p.sw.lines(max(20, p.width-1), max(1, p.height-3), time.Now()) {
 		lines = append(lines, " "+line)
 	}
-	return strings.Join(append(lines, " "+dim.Render(switchHelp)), "\n")
+	return strings.Join(append(lines, " "+dim.Render(p.keymap.Text(switchHelp))), "\n")
 }
 
 // Switch shows the switcher of recent tasks over the whole terminal, and returns the task picked; nil
 // when it was closed. current is the task it is opened from, empty when none.
-func Switch(c *client.Client, theme, current string) (*api.Task, error) {
+func Switch(c *client.Client, theme string, keymap keys.Map, current string) (*api.Task, error) {
 	if err := setTheme(theme); err != nil {
 		return nil, err
 	}
-	final, err := tea.NewProgram(popup{client: c, current: current}, tea.WithAltScreen()).Run()
+	final, err := tea.NewProgram(popup{client: c, keymap: keymap, current: current}, tea.WithAltScreen()).Run()
 	if err != nil {
 		return nil, err
 	}

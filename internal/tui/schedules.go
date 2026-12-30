@@ -9,6 +9,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/api"
 	"github.com/rouxlabs/headcoach/internal/board"
 	"github.com/rouxlabs/headcoach/internal/format"
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/schedule"
 )
 
@@ -38,17 +39,17 @@ var scheduleColumns = []column{
 	{"NEXT", false}, {"LAST RUN", false}, {"FOLDER", false},
 }
 
-const scheduleHelp = `j / k, arrows   move the cursor
-g / G           go to the top or the bottom
-n               new schedule: folder, profile, time, days, catch-up, title, prompt;
-                the time is HH:MM, or a cron line such as */15 * * * *
-space           pause or resume
-c               catch-up on or off: when the machine was asleep or off at the time,
-                run once it is back (on), or skip until the next time (off)
-r               run now, whatever the time; the next scheduled run still happens
-enter           show the task of the last run on the board
-x               delete the schedule (the tasks it started are kept)
-esc or q        back to the board`
+const scheduleHelp = `{down} / {up}{arrows}	move the cursor
+{top} / {bottom}	go to the top or the bottom
+{new}	new schedule: folder, profile, time, days, catch-up, title, prompt;
+	the time is HH:MM, or a cron line such as */15 * * * *
+{pause}	pause or resume
+{catch_up}	catch-up on or off: when the machine was asleep or off at the time,
+	run once it is back (on), or skip until the next time (off)
+{run_now}	run now, whatever the time; the next scheduled run still happens
+{open}	show the task of the last run on the board
+{delete}	delete the schedule (the tasks it started are kept)
+{back*}	back to the board`
 
 func (m model) loadSchedules() tea.Cmd {
 	c := m.client
@@ -81,31 +82,31 @@ func (m model) currentSchedule() *api.Schedule {
 	return &m.schedules[m.schedCursor]
 }
 
-// schedulesKey handles a key on the table of schedules.
-func (m model) schedulesKey(key string) (tea.Model, tea.Cmd) {
-	switch key {
-	case "Q":
+// schedulesKey does an action on the table of schedules.
+func (m model) schedulesKey(action keys.Action) (tea.Model, tea.Cmd) {
+	switch action {
+	case keys.Quit:
 		return m, tea.Quit
-	case "esc", "q":
+	case keys.Back:
 		m.view = viewBoard
 		return m, nil
-	case "j", "down":
+	case keys.Down:
 		m.schedCursor = min(m.schedCursor+1, len(m.schedules)-1)
 		return m, nil
-	case "k", "up":
+	case keys.Up:
 		m.schedCursor = max(m.schedCursor-1, 0)
 		return m, nil
-	case "g", "home":
+	case keys.Top:
 		m.schedCursor = 0
 		return m, nil
-	case "G", "end":
+	case keys.Bottom:
 		m.schedCursor = max(0, len(m.schedules)-1)
 		return m, nil
-	case "n":
+	case keys.New:
 		m.draft = scheduleDraft{}
 		return m, m.askFolder("schedule")
-	case "?":
-		m.note("Schedule keys (any key closes)", scheduleHelp, nil)
+	case keys.Help:
+		m.note("Schedule keys (any key closes)", m.keymap.Sheet(helpWidth, scheduleHelp), nil)
 		return m, nil
 	}
 	sc := m.currentSchedule()
@@ -114,26 +115,26 @@ func (m model) schedulesKey(key string) (tea.Model, tea.Cmd) {
 	}
 	path := "/api/schedules/" + sc.ID
 	now := time.Now()
-	switch key {
-	case " ", "p":
+	switch action {
+	case keys.Pause:
 		return m, m.scheduleAct("PATCH", path, map[string]bool{"enabled": !sc.Enabled}, func(s api.Schedule) string {
 			if !s.Enabled {
 				return s.Title + " paused"
 			}
 			return s.Title + " resumed, next run " + format.When(s.Next, now)
 		})
-	case "c":
+	case keys.CatchUp:
 		return m, m.scheduleAct("PATCH", path, map[string]bool{"catch_up": !sc.CatchUp}, func(s api.Schedule) string {
 			if s.CatchUp {
 				return s.Title + ": a missed run now starts once the machine is back"
 			}
 			return s.Title + ": a missed run is now skipped"
 		})
-	case "r":
+	case keys.RunNow:
 		return m, m.scheduleAct("POST", path+"/run", nil, func(s api.Schedule) string {
-			return s.Title + " started as " + board.Short(s.LastTask) + "; enter shows it"
+			return s.Title + " started as " + board.Short(s.LastTask) + m.keymap.Text("; {open} shows it")
 		})
-	case "enter":
+	case keys.Open:
 		if sc.LastTask == "" || sc.LastState == "" {
 			m.say(sc.Title+" has no task on the board", true)
 			return m, nil
@@ -141,9 +142,9 @@ func (m model) schedulesKey(key string) (tea.Model, tea.Cmd) {
 		m.view, m.jump, m.showDone = viewBoard, sc.LastTask, true
 		m.rebuild()
 		return m, nil
-	case "x":
+	case keys.Delete:
 		title := sc.Title
-		m.note("Delete", "Delete the schedule "+title+"? The tasks it started stay.  y / n", func() tea.Cmd {
+		m.note("Delete", "Delete the schedule "+title+"? The tasks it started stay."+m.yesNo(), func() tea.Cmd {
 			return m.scheduleAct("DELETE", path, nil, func(api.Schedule) string { return title + " deleted" })
 		})
 	}
@@ -185,8 +186,8 @@ func (m *model) askSchedulePrompt() tea.Cmd {
 func (m *model) askCatchUp(when string) {
 	m.note(fmt.Sprintf("New schedule %d/%d, catch-up", m.step(3), m.newSteps()),
 		"If the machine is asleep or off at "+when+", run it once it is back, however late?\n\n"+
-			"  y  yes: a missed run starts as soon as the machine is back\n"+
-			"  n  no: only at "+when+"; a missed run waits for the next one",
+			m.keymap.Text("  {yes}  yes: a missed run starts as soon as the machine is back\n"+
+				"  {no}  no: only at ")+when+"; a missed run waits for the next one",
 		func() tea.Cmd { return func() tea.Msg { return catchUpMsg{true} } })
 	m.deny = func() tea.Cmd { return func() tea.Msg { return catchUpMsg{false} } }
 }
@@ -278,7 +279,7 @@ func (m model) schedulesView() string {
 	widths := columnWidths(scheduleColumns, rows)
 	table := tableLines(scheduleColumns, widths, rows[top:min(len(rows), top+height)], m.schedCursor-top, max(10, m.width-2))
 	if len(m.schedules) == 0 {
-		table = append(table, dim.Render(" No schedules yet. n creates one."))
+		table = append(table, dim.Render(m.keymap.Text(" No schedules yet. {new} creates one.")))
 	}
 	title := []cell{c("schedules", stateStyles["parked"].Bold(true)), c(fmt.Sprintf("[%d]", len(m.schedules)), plain)}
 	return m.frame(title, table, []cell{c("A run is a task on the board with its schedule in the ↻ column, titled with the schedule and its day, plus the time for a cron line. The next run moves it to Done if you left it in Review.", dim)})

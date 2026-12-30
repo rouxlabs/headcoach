@@ -11,6 +11,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/api"
 	"github.com/rouxlabs/headcoach/internal/board"
 	"github.com/rouxlabs/headcoach/internal/format"
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 // reviewMsg carries the review queue, after a poll.
@@ -27,12 +28,12 @@ var reviewColumns = []column{
 	{"DELIVERY", false}, {"REVIEWER", false}, {"TITLE", false},
 }
 
-const reviewHelp = `j / k, arrows   move the cursor
-g / G           go to the top or the bottom
-o               open the change: its pull or merge request in the browser, or else its diff
-                in git's pager, the commits since the task started
-enter           show the task on the board
-esc or q        back to the board
+const reviewHelp = `{down} / {up}{arrows}	move the cursor
+{top} / {bottom}	go to the top or the bottom
+{open_change}	open the change: its pull or merge request in the browser, or else its diff
+	in git's pager, the commits since the task started
+{open}	show the task on the board
+{back*}	back to the board
 
 The tasks in Review wait on you, the one waiting longest first. TESTS is the last test
 command the task ran, REVIEWER the verdict of its last reviewer sub-agent.`
@@ -62,7 +63,7 @@ func (m model) currentReview() *api.ReviewItem {
 	return &m.review.Items[m.reviewCursor]
 }
 
-// reviewTarget is what o opens for a task: the address of its pull request, or the git command that
+// reviewTarget is what opens as the change of a task: the address of its pull request, or the git command that
 // shows its diff. Both are empty when there is nothing to show.
 func reviewTarget(it api.ReviewItem) (url string, diff []string) {
 	c := it.Change
@@ -79,40 +80,40 @@ func reviewTarget(it api.ReviewItem) (url string, diff []string) {
 	return "", nil
 }
 
-// reviewKey handles a key on the review queue.
-func (m model) reviewKey(key string) (tea.Model, tea.Cmd) {
-	switch key {
-	case "Q":
+// reviewKey does an action on the review queue.
+func (m model) reviewKey(action keys.Action) (tea.Model, tea.Cmd) {
+	switch action {
+	case keys.Quit:
 		return m, tea.Quit
-	case "esc", "q":
+	case keys.Back:
 		m.view = viewBoard
 		return m, nil
-	case "j", "down":
+	case keys.Down:
 		m.reviewCursor = min(m.reviewCursor+1, len(m.review.Items)-1)
 		return m, nil
-	case "k", "up":
+	case keys.Up:
 		m.reviewCursor = max(m.reviewCursor-1, 0)
 		return m, nil
-	case "g", "home":
+	case keys.Top:
 		m.reviewCursor = 0
 		return m, nil
-	case "G", "end":
+	case keys.Bottom:
 		m.reviewCursor = max(0, len(m.review.Items)-1)
 		return m, nil
-	case "?":
-		m.note("Review keys (any key closes)", reviewHelp, nil)
+	case keys.Help:
+		m.note("Review keys (any key closes)", m.keymap.Sheet(helpWidth, reviewHelp), nil)
 		return m, nil
 	}
 	it := m.currentReview()
 	if it == nil {
 		return m, nil
 	}
-	switch key {
-	case "enter":
+	switch action {
+	case keys.Open:
 		m.view, m.jump = viewBoard, it.ID
 		m.rebuild()
 		return m, nil
-	case "o":
+	case keys.OpenChange:
 		url, diff := reviewTarget(*it)
 		switch {
 		case url != "":

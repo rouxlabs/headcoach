@@ -24,6 +24,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/client"
 	"github.com/rouxlabs/headcoach/internal/format"
 	"github.com/rouxlabs/headcoach/internal/handoff"
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/limits"
 	"github.com/rouxlabs/headcoach/internal/review"
 	"github.com/rouxlabs/headcoach/internal/store"
@@ -1463,7 +1464,7 @@ func TestDetailQuestionAndHelp(t *testing.T) {
 	m = send(t, m, tea.WindowSizeMsg{Width: 200, Height: 60}) // tall enough for the whole detail
 	for _, piece := range []string{
 		"title made0001", "  state    Backlog", "Session log", "  you   | hello", "        | … 3 turns …", "  tool  | $ ls",
-		"  coord | [from coordinator 1a2b3c4d] stop", "escape or q back",
+		"  coord | [from coordinator 1a2b3c4d] stop", "esc or q back",
 		"Handoff", "  /state/handoff/made0001.md, written ", "    status   Halfway.", "    queue    1 open, 0 done, next: docs",
 	} {
 		if !strings.Contains(m.View(), piece) {
@@ -1674,7 +1675,7 @@ func TestLimitsLineAndGauges(t *testing.T) {
 	if contextCell(api.Context{}).text != "-" {
 		t.Error("an empty context should show a dash")
 	}
-	frame := pitchFrame(40)
+	frame := pitchFrame(40, "esc to give up")
 	if lines := strings.Split(frame, "\n"); len(lines) != 7 || !strings.Contains(frame, "80 m") || !strings.Contains(lines[4], "o") {
 		t.Errorf("frame =\n%s", frame)
 	}
@@ -1915,9 +1916,10 @@ func TestOlderThanTheDaemon(t *testing.T) {
 }
 
 func TestMainSessionHint(t *testing.T) {
-	command := tmux.AttachCommand("%1", "/tmp/s")
+	command := tmux.AttachCommand("%1", "/tmp/s", keys.Map{})
 	got := mainSessionHint(command)
-	if got[len(got)-1] != tmux.MainSessionHint || command[len(command)-1] != tmux.DetachHint {
+	last := len(command) - 1
+	if len(got) != len(command) || got[last] != tmux.MainSessionHint+command[last] || !strings.HasPrefix(command[last], "Ctrl-]") {
 		t.Errorf("got %v, the original became %v", got, command)
 	}
 	if other := []string{"tmux", "attach"}; len(mainSessionHint(other)) != 2 || mainSessionHint(nil) != nil {
@@ -2058,6 +2060,7 @@ func TestAttachIsTheFirstKey(t *testing.T) {
 	if first := m.header()[0]; !regexp.MustCompile(`<a> +attach +<A> +adopt`).MatchString(first) {
 		t.Errorf("the hints do not open on attach: %q", first)
 	}
+	help := defaultHelp()
 	if a, enter := strings.Index(help, "\na "), strings.Index(help, "\nenter "); a < 0 || a > enter {
 		t.Errorf("the help lists attach after enter:\n%s", help)
 	}
@@ -2345,11 +2348,11 @@ func TestTheKindColumn(t *testing.T) {
 			t.Errorf("the board lacks %q:\n%s", piece, view)
 		}
 	}
-	detail := render(describe(&pr))
+	detail := render(describe(&pr, keys.Map{}))
 	if !strings.Contains(detail, "kind     mr\n") || !strings.Contains(detail, "ref      https://github.com/acme/repo/pull/7\n") {
 		t.Errorf("detail:\n%s", detail)
 	}
-	if detail := render(describe(&none)); strings.Contains(detail, "kind ") || strings.Contains(detail, "ref ") {
+	if detail := render(describe(&none, keys.Map{})); strings.Contains(detail, "kind ") || strings.Contains(detail, "ref ") {
 		t.Errorf("a task without a kind shows one:\n%s", detail)
 	}
 }

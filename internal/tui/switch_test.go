@@ -11,6 +11,7 @@ import (
 
 	"github.com/rouxlabs/headcoach/internal/api"
 	"github.com/rouxlabs/headcoach/internal/client"
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 // seenTasks are four tasks: two entered, b the latest, one never entered, and a hidden done one
@@ -47,37 +48,42 @@ func TestTheSwitcherListsTheTasksYouEnteredTheLatestFirst(t *testing.T) {
 
 	// The cursor goes round both ways.
 	for _, step := range []struct {
-		key    string
+		key    keys.Key
 		cursor int
-	}{{"tab", 1}, {"tab", 0}, {"shift+tab", 1}, {"k", 0}, {"down", 1}, {"9", 1}} {
-		if done, _ := sw.key(step.key); done || sw.cursor != step.cursor {
+	}{{"tab", 1}, {"tab", 0}, {"shift-tab", 1}, {"k", 0}, {"down", 1}, {"9", 1}} {
+		if done, _ := typeIn(&sw, step.key); done || sw.cursor != step.cursor {
 			t.Errorf("after %s: done %v, cursor %d, want %d", step.key, done, sw.cursor, step.cursor)
 		}
 	}
-	for _, key := range []string{"enter", "a"} {
-		if done, picked := sw.key(key); !done || picked == nil || picked.ID != "aaaa0001" {
+	for _, key := range []keys.Key{"enter", "a"} {
+		if done, picked := typeIn(&sw, key); !done || picked == nil || picked.ID != "aaaa0001" {
 			t.Errorf("%s picked %v", key, picked)
 		}
 	}
-	if done, picked := sw.key("1"); !done || picked == nil || picked.ID != "bbbb0001" {
+	if done, picked := typeIn(&sw, "1"); !done || picked == nil || picked.ID != "bbbb0001" {
 		t.Errorf("1 picked %v", picked)
 	}
-	for _, key := range []string{"esc", "q", "ctrl+\\"} {
-		if done, picked := sw.key(key); !done || picked != nil {
+	for _, key := range []keys.Key{"esc", "q", `ctrl-\`} {
+		if done, picked := typeIn(&sw, key); !done || picked != nil {
 			t.Errorf("%s: done %v, picked %v", key, done, picked)
 		}
 	}
 
 	empty := newSwitcher(nil, "")
-	if done, picked := empty.key("tab"); done || picked != nil {
+	if done, picked := typeIn(&empty, "tab"); done || picked != nil {
 		t.Error("tab on an empty switcher did something")
 	}
-	if done, picked := empty.key("enter"); !done || picked != nil {
+	if done, picked := typeIn(&empty, "enter"); !done || picked != nil {
 		t.Error("enter on an empty switcher did not just close it")
 	}
 	if lines := empty.lines(80, 10, time.Unix(500, 0)); len(lines) != 1 || !strings.Contains(lines[0], "No task entered yet") {
 		t.Errorf("an empty switcher shows %q", lines)
 	}
+}
+
+// typeIn presses a key of the default map in a switcher.
+func typeIn(sw *switcher, key keys.Key) (bool, *api.Task) {
+	return sw.key(keys.Map{}.Do(keys.OnRecent, key), key)
 }
 
 // twelveTasks are twelve tasks entered, task00a1 the latest, task00l1 the oldest.
@@ -97,11 +103,11 @@ func TestTheSwitcherListsTheLastTen(t *testing.T) {
 		t.Fatalf("listed %v", ids(sw.tasks))
 	}
 	// 0 enters the tenth, as the number in its row says.
-	if done, picked := sw.key("0"); !done || picked == nil || picked.ID != "task00j1" {
+	if done, picked := typeIn(&sw, "0"); !done || picked == nil || picked.ID != "task00j1" {
 		t.Errorf("0 picked %v", picked)
 	}
 	two := newSwitcher(seenTasks(), "")
-	if done, picked := two.key("0"); done || picked != nil {
+	if done, picked := typeIn(&two, "0"); done || picked != nil {
 		t.Errorf("0 with two tasks: done %v, picked %v", done, picked)
 	}
 }

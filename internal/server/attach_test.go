@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 // terminal is a fake tmux client: it prints its size, echoes lines, and leaves on "quit" or fails on "fail".
@@ -363,4 +365,25 @@ func TestAttachFromAnotherMachineNeedsAPairedDevice(t *testing.T) {
 	id := f.newTask(obj{"start": true}).str("id")
 	f.wantError(f.do("GET", "/api/tasks/"+id+"/attach", nil, "Host", "box.example.ts.net", "RemoteAddr", "100.64.0.9:50000",
 		"Authorization", ""), 401)
+}
+
+// With keys of its own in the config, the bytes an app sends for its buttons still leave the session and
+// open the recent tasks: tmux gets the keys it knows. A byte the config gives to something else is that key.
+func TestTheButtonsOfAnAppWorkWithOtherKeys(t *testing.T) {
+	for _, c := range []struct {
+		config   map[string][]string
+		in, want string
+	}{
+		{nil, "a\x1d\x1c", "a\x1d\x1c"},
+		{map[string][]string{"detach": {"ctrl-q"}}, "a\x1db\x11\x1c", "a\x11b\x11\x1c"},
+		{map[string][]string{"detach": {"f2"}, "recent_anywhere": {"f5"}}, "\x1d\x1c", "\x1bOQ\x1b[15~"},
+		{map[string][]string{"detach": {"ctrl-\\"}, "recent_anywhere": {"ctrl-]"}}, "\x1d\x1c", "\x1d\x1c"},
+		{map[string][]string{"recent_anywhere": {}}, "\x1c", "\x1c"},
+	} {
+		keymap, err := keys.Read(c.config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eq(t, string(appKeys(keymap, []byte(c.in))), c.want)
+	}
 }

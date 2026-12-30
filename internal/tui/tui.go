@@ -27,6 +27,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/config"
 	"github.com/rouxlabs/headcoach/internal/format"
 	"github.com/rouxlabs/headcoach/internal/herdr"
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/limits"
 	"github.com/rouxlabs/headcoach/internal/store"
 	"github.com/rouxlabs/headcoach/internal/tmux"
@@ -187,6 +188,7 @@ type model struct {
 
 	rows   []format.Row // what the table shows, after filter and order
 	widths []int        // the widths of its columns, from every row so they keep still while it scrolls
+	keymap keys.Map     // which keys of the keyboard do what
 	keys   []string     // the key of each row: a task id, or "task id/child index"
 	cursor int
 	top    int    // index of the first row on screen
@@ -239,10 +241,10 @@ type model struct {
 	noteText   string
 	confirm    func() tea.Cmd // set when the note is a y/n question: what y does
 	deny       func() tea.Cmd // what n does, when it does more than close the note
-	kill       func() tea.Cmd // what k does, when the question offers it: a delete that ends the session too
+	kill       func() tea.Cmd // what ending the sessions too does, when the question offers it: a delete that ends the session too
 	noteSends  bool           // y starts a request of a new-item flow, counted in sending
-	batchKey   string         // the key of select mode the question is for, x, m, p or h; empty for others
-	batchState string         // the state m moves the ticked tasks to
+	batchDoes  keys.Action    // what select mode asks about: delete, move, park or hide; empty for others
+	batchState string         // the state the ticked tasks move to
 	noteBack   view           // the view the note returns to
 
 	waitTitle string
@@ -348,6 +350,7 @@ func (m model) question(taskID, text string) tea.Cmd {
 // back here. fromAgent is set when a sub-agent's row was entered.
 func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
 	c, embed, term := m.client, m.embed, m.term
+	detach := m.keymap.Of(keys.Detach)
 	return func() tea.Msg {
 		command, err := c.Enter(t)
 		if err != nil {
@@ -362,7 +365,7 @@ func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
 			return doneMsg{err: err}
 		}
 		if len(command) > 0 && embed {
-			// Only a session that runs on without its client is embedded: Ctrl-] hangs the client up.
+			// Only a session that runs on without its client is embedded: leaving it hangs the client up.
 			msg := embedMsg{taskID: t.ID, argv: withoutHint(command), env: tmux.AttachEnv(), dir: t.Cwd}
 			if t.Tmux == "herdr" {
 				msg.env = herdr.AttachEnv()
@@ -370,7 +373,7 @@ func (m model) attach(t api.Task, fromAgent bool) tea.Cmd {
 			return msg
 		}
 		if len(command) > 0 && t.Tmux == "herdr" {
-			attach := herdr.NewAttach(command)
+			attach := herdr.NewAttach(command, detach)
 			term.handOver()
 			return tea.Exec(attach, func(err error) tea.Msg { return attachedMsg{taskID: t.ID, err: err} })()
 		}
@@ -414,14 +417,13 @@ func binaryVersion(daemon string) tea.Cmd {
 	}
 }
 
-// mainSessionHint swaps the hint tmux shows on entry for one that says a sub-agent lives in the
-// main session.
+// mainSessionHint adds to the hint tmux shows on entry that a sub-agent lives in the main session.
 func mainSessionHint(command []string) []string {
-	last := len(command) - 1
-	if last < 0 || command[last] != tmux.DetachHint {
+	if !tmux.Hinted(command) {
 		return command
 	}
-	return append(append([]string{}, command[:last]...), tmux.MainSessionHint)
+	last := len(command) - 1
+	return append(slices.Clone(command[:last]), tmux.MainSessionHint+command[last])
 }
 
 // --- state ---------------------------------------------------------------------------
@@ -688,11 +690,11 @@ func (m model) tabBar() ([]cell, []tabSpan) {
 	}
 	switch {
 	case running != "" && m.view == viewEmbed:
-		return append(cells, c(" ctrl-] board keys", dim)), spans
+		return append(cells, c(m.keymap.Text(" {detach} board keys"), dim)), spans
 	case running != "":
-		return append(cells, c(" [ ] switch · a enter", dim)), spans
+		return append(cells, c(m.keymap.Text(" {previous_tab} {next_tab} switch · {attach} enter"), dim)), spans
 	}
-	return append(cells, c(" [ ] switch", dim)), spans
+	return append(cells, c(m.keymap.Text(" {previous_tab} {next_tab} switch"), dim)), spans
 }
 
 // tableHeight is how many rows fit on screen.
@@ -1049,7 +1051,7 @@ func (m *model) note(title, text string, confirm func() tea.Cmd) {
 		m.noteBack = m.view
 	}
 	m.view, m.noteTitle, m.noteText, m.confirm, m.deny, m.kill, m.noteSends = viewNote, title, text, confirm, nil, nil, false
-	m.batchKey = ""
+	m.batchDoes = ""
 }
 
 // welcome tells a new user how the board works, on the first board opened: until the file at path
@@ -1066,7 +1068,7 @@ func (m *model) welcome(path string, show bool) {
 		os.WriteFile(path, nil, 0o644)
 	}
 	if show {
-		m.note("Welcome to headcoach", welcome, nil)
+		m.note("Welcome to headcoach", m.keymap.Sheet(welcomeWidth, welcome), nil)
 	}
 }
 
@@ -1255,7 +1257,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.setDetail([]cell{c(msg.err.Error(), alarm)}, "")
 		} else if msg.task.ID == m.detailID || strings.HasPrefix(msg.task.ID, m.detailID) {
-			m.setDetail(describe(&msg.task), msg.task.ID)
+			m.setDetail(describe(&msg.task, m.keymap), msg.task.ID)
 			if m.restoreDetail > 0 {
 				m.detail.SetYOffset(m.restoreDetail)
 				m.restoreDetail = 0
@@ -1346,43 +1348,62 @@ func (m model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 {
 		msg.Paste = true
 	}
-	key := msg.String()
-	if key == "ctrl+c" || key == "ctrl+q" {
+	key := keyOf(msg)
+	if key == keys.CtrlC || m.keymap.Is(keys.QuitAnywhere, key) {
 		return m, tea.Quit
 	}
+	return m.do(msg, m.action(key))
+}
+
+// do does an action in the view shown. The input line reads msg itself: what is typed there is text.
+func (m model) do(msg tea.KeyMsg, action keys.Action) (tea.Model, tea.Cmd) {
 	switch m.view {
 	case viewDetail:
-		if cmd, took := m.linkKey(key); took {
+		if cmd, took := m.linkKey(action); took {
 			return m, cmd
 		}
-		switch key {
-		case "esc", "q":
+		switch action {
+		case keys.Back:
 			m.view, m.linking = viewBoard, false
-			return m, nil
-		case "g", "home":
+		case keys.Top:
 			m.detail.GotoTop()
-			return m, nil
-		case "G", "end":
+		case keys.Bottom:
 			m.detail.GotoBottom()
-			return m, nil
+		case keys.Down:
+			m.detail.ScrollDown(1)
+		case keys.Up:
+			m.detail.ScrollUp(1)
+		case keys.PageDown:
+			m.detail.PageDown()
+		case keys.PageUp:
+			m.detail.PageUp()
+		case keys.HalfPageDown:
+			m.detail.HalfPageDown()
+		case keys.HalfPageUp:
+			m.detail.HalfPageUp()
+		case "": // f and b page too, as in a pager, unless the config gives them something to do
+			switch keyOf(msg) {
+			case "f":
+				m.detail.PageDown()
+			case "b":
+				m.detail.PageUp()
+			}
 		}
-		var cmd tea.Cmd
-		m.detail, cmd = m.detail.Update(msg) // j, k, arrows, page up and down
-		return m, cmd
+		return m, nil
 
 	case viewPick:
-		switch key {
-		case "esc", "q":
+		switch action {
+		case keys.Back:
 			m.view, m.pickBatch = viewBoard, false
-		case "j", "down":
+		case keys.Down:
 			m.pick = (m.pick + 1) % len(store.States)
-		case "k", "up":
+		case keys.Up:
 			m.pick = (m.pick + len(store.States) - 1) % len(store.States)
-		case "enter":
+		case keys.Choose:
 			m.view = viewBoard
 			if m.pickBatch {
 				m.pickBatch = false
-				m.confirmBatch("m", store.States[m.pick])
+				m.confirmBatch(keys.Move, store.States[m.pick])
 				return m, nil
 			}
 			return m, m.act("PATCH", "/api/tasks/"+m.pickTask.ID, map[string]string{"state": store.States[m.pick]}, nil)
@@ -1390,17 +1411,17 @@ func (m model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case viewProfile:
-		switch key {
-		case "esc", "q":
+		switch action {
+		case keys.Back:
 			m.view = viewBoard
 			if m.creating == "schedule" {
 				m.view = viewSchedules
 			}
-		case "j", "down":
+		case keys.Down:
 			m.pickProfile = (m.pickProfile + 1) % len(m.profiles)
-		case "k", "up":
+		case keys.Up:
 			m.pickProfile = (m.pickProfile + len(m.profiles) - 1) % len(m.profiles)
-		case "enter":
+		case keys.Choose:
 			m.newProfile = m.profiles[m.pickProfile]
 			return m, m.afterProfile()
 		}
@@ -1408,26 +1429,26 @@ func (m model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case viewNote:
 		confirm, deny, kill := m.confirm, m.deny, m.kill
-		if confirm != nil && key != "y" && key != "n" && key != "esc" && key != "q" && (kill == nil || key != "k") {
+		if confirm != nil && action != keys.Yes && action != keys.No && action != keys.Back && (kill == nil || action != keys.EndSessions) {
 			return m, nil // a y/n question waits for an answer
 		}
-		batch := m.batchKey
-		m.view, m.confirm, m.deny, m.kill, m.batchKey = m.noteBack, nil, nil, nil, ""
+		batch := m.batchDoes
+		m.view, m.confirm, m.deny, m.kill, m.batchDoes = m.noteBack, nil, nil, nil, ""
 		switch {
-		case kill != nil && key == "k":
+		case kill != nil && action == keys.EndSessions:
 			return m, kill()
-		case batch != "" && key == "y":
+		case batch != "" && action == keys.Yes:
 			_, _, cmd := m.planBatch(batch, m.batchState)
 			if cmd != nil { // the ticks are spent, else they stay for another try
 				m.selecting, m.ticked = false, nil
 			}
 			return m, cmd
-		case confirm != nil && key == "y":
+		case confirm != nil && action == keys.Yes:
 			if m.noteSends {
 				m.sending++
 			}
 			return m, confirm()
-		case deny != nil && key == "n":
+		case deny != nil && action == keys.No:
 			return m, deny()
 		}
 		return m, nil
@@ -1436,26 +1457,26 @@ func (m model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.asking != "" {
 			return m.typing(msg)
 		}
-		return m.schedulesKey(key)
+		return m.schedulesKey(action)
 
 	case viewReview:
-		return m.reviewKey(key)
+		return m.reviewKey(action)
 
 	case viewTeam:
-		return m.teamKey(key)
+		return m.teamKey(action)
 
 	case viewColumns:
-		return m.columnsKey(key)
+		return m.columnsKey(action)
 
 	case viewWaiting:
-		if key == "esc" || key == "q" {
+		if action == keys.Back {
 			m.view = viewBoard
 			m.asked++ // the answer on its way is no longer wanted
 		}
 		return m, nil
 
 	case viewSwitch:
-		done, picked := m.sw.key(key)
+		done, picked := m.sw.key(action, keyOf(msg))
 		if !done {
 			return m, nil
 		}
@@ -1475,27 +1496,27 @@ func (m model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.typing(msg)
 	}
 	if m.selecting {
-		return m.selectKey(key)
+		return m.selectKey(action)
 	}
 	if m.pluginTab != "" {
-		return m.watchKey(key)
+		return m.watchKey(action)
 	}
-	return m.boardKey(key)
+	return m.boardKey(action)
 }
 
-// selectKey handles a key in select mode. x, m, p and h act on every ticked task, with the meaning they
-// have on one. Every other key is ignored, so that a stray one does not act on the task under the
-// cursor while tasks are ticked.
-func (m model) selectKey(key string) (tea.Model, tea.Cmd) {
-	switch key {
-	case "esc":
+// selectKey does an action in select mode. Delete, move, park and hide act on every ticked task, with the
+// meaning they have on one. Every other one is ignored, so that a stray key does not act on the task under
+// the cursor while tasks are ticked.
+func (m model) selectKey(action keys.Action) (tea.Model, tea.Cmd) {
+	switch action {
+	case keys.Clear:
 		m.selecting, m.ticked = false, nil
 		return m, nil
-	case "j", "down":
+	case keys.Down:
 		m.cursor++
-	case "k", "up":
+	case keys.Up:
 		m.cursor--
-	case " ":
+	case keys.Tick:
 		if t := m.current(); t != nil && tickable(m.rows[m.cursor]) {
 			if m.ticked[t.ID] {
 				delete(m.ticked, t.ID)
@@ -1503,12 +1524,12 @@ func (m model) selectKey(key string) (tea.Model, tea.Cmd) {
 				m.ticked[t.ID] = true
 			}
 		}
-	case "x", "p", "h":
-		m.confirmBatch(key, "parked")
+	case keys.Delete, keys.Park, keys.Hide:
+		m.confirmBatch(action, "parked")
 		return m, nil
-	case "m":
+	case keys.Move:
 		if tasks := m.tickedTasks(); len(tasks) == 0 {
-			m.confirmBatch(key, "") // says nothing is ticked
+			m.confirmBatch(action, "") // says nothing is ticked
 		} else {
 			m.view, m.pickBatch, m.pick = viewPick, true, slices.Index(store.States, tasks[0].State)
 		}
@@ -1529,34 +1550,34 @@ func (m model) tickedTasks() []api.Task {
 	return out
 }
 
-// confirmBatch asks once before key acts on every ticked task: x deletes them, p parks them, h hides
-// them, m moves them to state. A task the key does not apply to is skipped, and the question names it.
-func (m *model) confirmBatch(key, state string) {
-	title, question, _ := m.planBatch(key, state)
+// confirmBatch asks once before an action on every ticked task: delete, park or hide them, or move them to
+// state. A task it does not apply to is skipped, and the question names it.
+func (m *model) confirmBatch(action keys.Action, state string) {
+	title, question, _ := m.planBatch(action, state)
 	if question == "" {
 		return
 	}
-	// y plans the batch again: a poll may have changed the ticked tasks while the question was open.
-	m.note(title, question+"  y / n", func() tea.Cmd { return nil })
-	m.batchKey, m.batchState = key, state
+	// A yes plans the batch again: a poll may have changed the ticked tasks while the question was open.
+	m.note(title, question+m.yesNo(), func() tea.Cmd { return nil })
+	m.batchDoes, m.batchState = action, state
 }
 
-// planBatch says what key does to the ticked tasks: the title and the question to ask, and the
+// planBatch says what an action does to the ticked tasks: the title and the question to ask, and the
 // command that does it. With nothing to do it says why, and the question is empty.
-func (m *model) planBatch(key, state string) (title, question string, cmd tea.Cmd) {
+func (m *model) planBatch(action keys.Action, state string) (title, question string, cmd tea.Cmd) {
 	tasks := m.tickedTasks()
 	if len(tasks) == 0 {
-		m.say("Nothing is ticked: space ticks the task under the cursor", true)
+		m.say(m.keymap.Text("Nothing is ticked: {tick} ticks the task under the cursor"), true)
 		return "", "", nil
 	}
 	title, verb, method, body := "Delete", "deleted", "DELETE", any(nil)
-	switch key {
-	case "h":
+	switch action {
+	case keys.Hide:
 		title, verb, method, body = "Hide", "hidden", "PATCH", map[string]bool{"hidden": true}
-	case "p", "m":
+	case keys.Park, keys.Move:
 		title, verb, method, body = "Park", "parked", "PATCH", map[string]string{"state": state}
 	}
-	if key == "m" {
+	if action == keys.Move {
 		title, verb = "Move", "moved to "+store.StateNames[state]
 	}
 	var ids, skipped []string
@@ -1564,15 +1585,15 @@ func (m *model) planBatch(key, state string) (title, question string, cmd tea.Cm
 	for _, t := range tasks {
 		why := ""
 		switch {
-		case key == "p" && t.State == "done":
+		case action == keys.Park && t.State == "done":
 			why = "is done"
-		case key == "p" && t.State == state:
+		case action == keys.Park && t.State == state:
 			why = "is already parked"
-		case key == "m" && t.State == state:
+		case action == keys.Move && t.State == state:
 			why = "is already in " + store.StateNames[state]
-		case key == "h" && t.State != "done":
+		case action == keys.Hide && t.State != "done":
 			why = "is not done"
-		case key == "h" && t.Hidden:
+		case action == keys.Hide && t.Hidden:
 			why = "is already hidden"
 		}
 		if why != "" {
@@ -1593,14 +1614,14 @@ func (m *model) planBatch(key, state string) (title, question string, cmd tea.Cm
 		return "", "", nil
 	}
 	question = title + " " + format.Counted(len(ids), "task")
-	if key == "m" {
+	if action == keys.Move {
 		question += " to " + store.StateNames[state]
 	}
-	if key == "x" {
+	if action == keys.Delete {
 		question += m.deleteOrder(ids)
 	}
 	question += "?"
-	if running > 0 && key != "m" {
+	if running > 0 && action != keys.Move {
 		question += fmt.Sprintf(" %d running.", running)
 	}
 	c, skips := m.client, len(skipped)
@@ -1680,7 +1701,7 @@ func (m model) typing(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.say(dir+" is not a directory", true)
 				return m, nil
 			}
-			m.note("New folder", dir+" does not exist. Create it?  y / n", func() tea.Cmd {
+			m.note("New folder", dir+" does not exist. Create it?"+m.yesNo(), func() tea.Cmd {
 				return func() tea.Msg { return mkdirMsg{dir, os.MkdirAll(dir, 0o755)} }
 			})
 			m.noteSends = true
@@ -1714,53 +1735,55 @@ func (m model) typing(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// boardKey handles a key on the table.
-func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
+// boardKey does an action on the table.
+func (m model) boardKey(action keys.Action) (tea.Model, tea.Cmd) {
 	page := m.tableHeight()
-	if m, cmd, took := m.musicKey(key); took {
+	if m, cmd, took := m.musicKey(action); took {
 		return m, cmd
 	}
-	switch key {
-	case "Q":
+	switch action {
+	case keys.Quit:
 		return m, tea.Quit
-	case "j", "down":
+	case keys.Down:
 		m.cursor++
-	case "k", "up":
+	case keys.Up:
 		m.cursor--
-	case "pgdown", " ":
+	case keys.PageDown:
 		m.cursor += page
-	case "pgup":
+	case keys.PageUp:
 		m.cursor -= page
-	case "g", "home":
+	case keys.Top:
 		m.cursor = 0
-	case "G", "end":
+	case keys.Bottom:
 		m.cursor = len(m.rows) - 1
-	case "esc":
+	case keys.Clear:
 		m.needle = ""
 		m.rebuild()
-	case "[", "]":
-		return m, m.moveTab(map[string]int{"[": -1, "]": 1}[key])
-	case "d":
+	case keys.PreviousTab:
+		return m, m.moveTab(-1)
+	case keys.NextTab:
+		return m, m.moveTab(1)
+	case keys.ShowDone:
 		m.showDone = !m.showDone
 		m.rebuild()
-	case "o":
+	case keys.Order:
 		m.order = format.Sorts[(slices.Index(format.Sorts, m.order)+1)%len(format.Sorts)]
 		m.rebuild()
-	case "/":
+	case keys.Filter:
 		return m, m.ask("filter", "Fuzzy filter by title, repo or task id", m.needle)
-	case ":":
+	case keys.Command:
 		return m, m.ask("command", "Command: "+strings.Join(commandNames, ", "), "")
-	case "u":
+	case keys.Update:
 		return m.command("update")
-	case "n":
+	case keys.New:
 		return m, m.askFolder("task")
-	case "S":
+	case keys.Schedules:
 		m.view = viewSchedules
 		return m, m.loadSchedules()
-	case "R":
+	case keys.Review:
 		m.view, m.reviewLoading = viewReview, true
 		return m, m.loadReview()
-	case "w":
+	case keys.Team:
 		t := m.current()
 		if t == nil {
 			return m, nil
@@ -1770,15 +1793,15 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 		}
 		m.view, m.teamLoading = viewTeam, true
 		return m, m.loadTeam()
-	case "C":
+	case keys.Columns:
 		m.view, m.colCursor = viewColumns, 0
 		return m, nil
-	case "tab":
+	case keys.Recent:
 		m.openSwitcher()
 		return m, nil
-	case "?":
-		m.note("Keys (any key closes)", help, nil)
-	case "v":
+	case keys.Help:
+		m.note("Keys (any key closes)", m.keymap.Sheet(helpWidth, help), nil)
+	case keys.Select:
 		// Not under a new task on its way: its answer reopens an input, or enters its session.
 		if len(m.rows) > 0 && m.sending == 0 {
 			m.selecting, m.ticked = true, map[string]bool{}
@@ -1790,10 +1813,10 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	path := "/api/tasks/" + t.ID
-	switch key {
-	case "enter":
+	switch action {
+	case keys.Open:
 		return m, m.openDetail(t)
-	case "r":
+	case keys.Reply:
 		if t.AskKind == "permission" {
 			m.say(permission, true)
 			return m, nil
@@ -1804,15 +1827,15 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 			return m, m.ask("reply", "Answer the question "+t.Short+" shows, in its free text option", "")
 		}
 		return m, m.ask("reply", "Reply to "+t.Short+": "+board.Clip(t.Title, 50), "")
-	case "q":
+	case keys.Ask:
 		m.replyTo = t.ID
 		return m, m.ask("question", "Ask about "+t.Short+" (enter alone for a summary): "+board.Clip(t.Title, 40), "")
-	case "t":
+	case keys.Rename:
 		m.renameID = t.ID
 		return m, m.ask("title", "Rename "+t.Short, t.Title)
-	case "m":
+	case keys.Move:
 		m.view, m.pickTask, m.pick = viewPick, *t, slices.Index(store.States, t.State)
-	case "p":
+	case keys.Park:
 		if t.State == "parked" {
 			return m, nil
 		}
@@ -1824,11 +1847,11 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 			return m, park()
 		}
 		// A stray key must not kill a session that is working.
-		m.note("Park", t.Short+" is running. Park it anyway?  y / n", park)
-	case "s":
+		m.note("Park", t.Short+" is running. Park it anyway?"+m.yesNo(), park)
+	case keys.Start:
 		return m, m.act("POST", path+"/start", nil,
 			func(t api.Task) string { return t.Short + " started in tmux pane " + t.Pane })
-	case "c":
+	case keys.Copy:
 		// A copy is a new task where this one lives: same folder, same profile, a title of its own.
 		// What would make the daemon refuse it is said now, not once the title is typed.
 		where := t.Cwd
@@ -1843,7 +1866,7 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 		title := "Copy of %s in %s as %s: its title. Enter drops you into the session"
 		room := m.width - 1 - lipgloss.Width(fmt.Sprintf(title, t.Short, "", t.Profile))
 		return m, m.ask("new", fmt.Sprintf(title, t.Short, clipStart(where, max(4, room)), t.Profile), "")
-	case "h":
+	case keys.Hide:
 		if t.State != "done" {
 			m.say("Only a done task can be hidden", true)
 			return m, nil
@@ -1853,8 +1876,8 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 				func(t api.Task) string { return t.Short + " shown again" })
 		}
 		return m, m.act("PATCH", path, map[string]bool{"hidden": true},
-			func(t api.Task) string { return t.Short + " hidden, d shows it" })
-	case "P":
+			func(t api.Task) string { return t.Short + m.keymap.Text(" hidden, {show_done} shows it") })
+	case keys.Pin:
 		c, id, pin := m.client, t.ID, t.PinnedAt == 0
 		return m, func() tea.Msg {
 			t, err := c.Pin(id, pin)
@@ -1866,7 +1889,7 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 			}
 			return doneMsg{notice: t.Short + " unpinned"}
 		}
-	case "x":
+	case keys.Delete:
 		id, question := t.ID, "Delete "+t.Short+" "+board.Clip(t.Title, 50)
 		under := m.under(t.ID)
 		if n := len(under); n > 0 {
@@ -1886,16 +1909,16 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 			}
 		}
 		if running == 0 {
-			m.note("Delete", question+"?  y / n", del("/api/tasks/"+id))
+			m.note("Delete", question+"?"+m.yesNo(), del("/api/tasks/"+id))
 			break
 		}
 		sessions := "its session"
 		if running > 1 {
 			sessions = "their " + format.Counted(running, "session")
 		}
-		m.note("Delete", question+"?  y / n, or k to end "+sessions+" in the board's tmux too", del("/api/tasks/"+id))
+		m.note("Delete", question+"?"+m.yesNo()+m.keymap.Text(", or {end_sessions} to end ")+sessions+" in the board's tmux too", del("/api/tasks/"+id))
 		m.kill = del("/api/tasks/" + id + "?kill=1")
-	case "X":
+	case keys.DeleteLater:
 		// No question: the task stays for a while, and X again keeps it.
 		if t.DeleteLeft > 0 {
 			return m, m.act("PATCH", path, map[string]int{"delete_in": 0},
@@ -1903,18 +1926,20 @@ func (m model) boardKey(key string) (tea.Model, tea.Cmd) {
 		}
 		return m, m.act("PATCH", path, map[string]int{"delete_in": int(deleteDelay.Seconds())},
 			func(t api.Task) string {
-				return t.Short + " deleted in " + format.Human(t.DeleteLeft) + ", X again keeps it"
+				return t.Short + " deleted in " + format.Human(t.DeleteLeft) + m.keymap.Text(", {delete_later} again keeps it")
 			})
-	case "a":
+	case keys.Attach:
 		// A sub-agent has no terminal of its own: its row enters the main session, and says so.
 		return m, m.attach(*t, m.rows[m.cursor].Agent != nil)
-	case "A":
+	case keys.Adopt:
 		if t.Tmux != "own" {
 			m.say("Only a session living in your own tmux can be adopted", true)
 			return m, nil
 		}
 		return m, m.act("POST", path+"/adopt", nil,
-			func(t api.Task) string { return t.Short + " now runs in the board's tmux, a attaches to it" })
+			func(t api.Task) string {
+				return t.Short + m.keymap.Text(" now runs in the board's tmux, {attach} attaches to it")
+			})
 	}
 	return m, nil
 }
@@ -1953,7 +1978,7 @@ func (m model) View() string {
 		text := lipgloss.NewStyle().Width(min(106, max(20, m.width-6))).Render(m.noteText)
 		return m.centered(titled(m.noteTitle, text))
 	case viewWaiting:
-		return m.centered(titled(m.waitTitle, pitchFrame(m.ticks)))
+		return m.centered(titled(m.waitTitle, pitchFrame(m.ticks, m.keymap.Text("{back} to give up"))))
 	case viewSchedules:
 		return m.schedulesView()
 	case viewReview:
@@ -2084,10 +2109,11 @@ func (m model) centered(content string) string {
 
 // Run opens the terminal board, drawn in the named theme, and returns when it is closed.
 // workdir is where a bare folder name typed into "New task" lands, and profiles are the
-// configured profiles that "New task" offers. plugins are the tabs that run a command in the frame.
+// configured profiles that "New task" offers. plugins are the tabs that run a command in the frame, and
+// keymap says which keys do what.
 // The columns of the board are read from, and saved to, columnsPath, and its tab to tabPath. With
 // mouse the board takes the mouse: a click on a task id in the detail of a task opens that task.
-func Run(c *client.Client, theme, workdir string, profiles []string, plugins []config.Plugin, columnsPath, tabPath, welcomePath string, mouse, music, tracking, embed bool) error {
+func Run(c *client.Client, theme, workdir string, profiles []string, plugins []config.Plugin, keymap keys.Map, columnsPath, tabPath, welcomePath string, mouse, music, tracking, embed bool) error {
 	if err := setTheme(theme); err != nil {
 		return err
 	}
@@ -2104,7 +2130,7 @@ func Run(c *client.Client, theme, workdir string, profiles []string, plugins []c
 
 	m := newModel(c)
 	m.workdir, m.profiles, m.mouseOn = workdir, profiles, mouse
-	m.plugins = plugins
+	m.plugins, m.keymap = plugins, keymap
 	if music {
 		m.player = spotifyPlayer()
 	}

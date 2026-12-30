@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/spotify"
 )
 
@@ -118,10 +119,10 @@ func (m model) musicUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 	return m, nil, false
 }
 
-// musicKey presses the button of the player a key stands for: < the previous track, = play or pause,
-// > the next one.
-func (m model) musicKey(key string) (_ model, _ tea.Cmd, took bool) {
-	action, ok := map[string]spotify.Action{"<": spotify.Previous, "=": spotify.Toggle, ">": spotify.Next}[key]
+// musicKey presses the button of the player an action stands for: the previous track, play or pause,
+// the next one.
+func (m model) musicKey(do keys.Action) (_ model, _ tea.Cmd, took bool) {
+	action, ok := map[keys.Action]spotify.Action{keys.PreviousTrack: spotify.Previous, keys.PlayPause: spotify.Toggle, keys.NextTrack: spotify.Next}[do]
 	if !ok || m.player == nil {
 		return m, nil, false
 	}
@@ -250,9 +251,9 @@ func (m model) buttons() string {
 	return "◀◀  ▶ ▶▶"
 }
 
-// buttonAt is the key of the button of the player drawn at a cell, "" for none: the buttons end the
+// buttonAt is what the button of the player drawn at a cell does, "" for none: the buttons end the
 // bottom line of the screen.
-func (m model) buttonAt(x, y int) string {
+func (m model) buttonAt(x, y int) keys.Action {
 	if m.player == nil || !m.mouseOn || m.music.track.Title == "" {
 		return ""
 	}
@@ -266,11 +267,11 @@ func (m model) buttonAt(x, y int) string {
 	}
 	switch x - (lipgloss.Width(line) - lipgloss.Width(m.buttons())) {
 	case 0, 1:
-		return "<"
+		return keys.PreviousTrack
 	case 3, 4:
-		return "="
+		return keys.PlayPause
 	case 6, 7:
-		return ">"
+		return keys.NextTrack
 	}
 	return ""
 }

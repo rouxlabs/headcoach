@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rouxlabs/headcoach/internal/config"
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 const (
@@ -151,12 +152,8 @@ func (m *model) leavePlugin() tea.Cmd {
 // pluginKey takes the key of a plugin, in every view; a box that waits for a key is closed first.
 // took is false for any other key. Text is never the key.
 func (m model) pluginKey(msg tea.KeyMsg) (_ model, _ tea.Cmd, took bool) {
-	if msg.Type == tea.KeyRunes || msg.Paste {
-		return m, nil, false
-	}
-	i := slices.IndexFunc(m.plugins, func(p config.Plugin) bool {
-		return p.Key != "" && strings.Replace(p.Key, "ctrl-", "ctrl+", 1) == msg.String()
-	})
+	key := keyOf(msg)
+	i := slices.IndexFunc(m.plugins, func(p config.Plugin) bool { return p.Key != "" && keys.Key(p.Key) == key })
 	if i < 0 {
 		return m, nil, false
 	}
@@ -182,7 +179,7 @@ func (m model) jumpPlugin(i int) (model, tea.Cmd) {
 	case m.pluginTab != "":
 		from = origin{plugin: m.pluginTab, entered: m.view == viewEmbed, aside: m.back.aside}
 		m.back = origin{} // what is put aside goes along to the next plugin
-	case m.view == viewEmbed: // a session: left as Ctrl-] leaves it
+	case m.view == viewEmbed: // a session: left as its key leaves it
 		from.task = m.session.taskID
 		m.session.hangUp()
 		m, left = m.leaveEmbed()
@@ -225,25 +222,25 @@ func (m model) jumpBack() (model, tea.Cmd) {
 	return m, cmd
 }
 
-// watchKey handles a key on the tab of a plugin being watched: there is no row to act on, so only
-// the keys of the tabs, the way in, and those that leave the table do something.
-func (m model) watchKey(key string) (tea.Model, tea.Cmd) {
-	if m, cmd, took := m.musicKey(key); took {
+// watchKey does an action on the tab of a plugin being watched: there is no row to act on, so only
+// the tabs, the way in, and what leaves the table are left.
+func (m model) watchKey(action keys.Action) (tea.Model, tea.Cmd) {
+	if m, cmd, took := m.musicKey(action); took {
 		return m, cmd
 	}
 	var cmd tea.Cmd
-	switch key {
-	case "Q":
+	switch action {
+	case keys.Quit:
 		cmd = tea.Quit
-	case "[":
+	case keys.PreviousTab:
 		cmd = m.moveTab(-1)
-	case "]":
+	case keys.NextTab:
 		cmd = m.moveTab(1)
-	case "a", "enter":
+	case keys.Attach:
 		m.view = viewEmbed
-	case "?":
-		m.note("Keys (any key closes)", help, nil)
-	case "tab":
+	case keys.Help:
+		m.note("Keys (any key closes)", m.keymap.Sheet(helpWidth, help), nil)
+	case keys.Recent:
 		m.openSwitcher()
 	}
 	return m, cmd

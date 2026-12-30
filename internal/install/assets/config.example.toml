@@ -73,6 +73,15 @@ spotify = false
 # or of Herdr is shown this way: one with neither still takes the whole terminal.
 embed = false
 
+# Keys of your own on the terminal board, and to leave a session: action = key, or a list of keys. They
+# replace the default ones. A key is a character, f1 to f12, ctrl- and a letter, or a name such as enter,
+# esc, tab, space, up or pgdown. `hc config keys` lists the actions, their keys and what they do. Run
+# `hc restart` after a change of detach, recent_anywhere or last_task: the daemon gives them to its tmux.
+# [keys]
+# detach = "ctrl-q"
+# attach = ["a", "enter"]
+# open = "i"
+
 # Profile name = command that launches Claude Code for it.
 # A session whose CLAUDE_CONFIG_DIR ends with the profile name is filed under that profile.
 # With several accounts, name one profile per CLAUDE_CONFIG_DIR, for example:
