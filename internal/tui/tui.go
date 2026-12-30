@@ -1967,7 +1967,7 @@ func (m model) View() string {
 	case viewProfile:
 		var lines []string
 		for i, name := range m.profiles {
-			line := "  " + name
+			line := plain.Render("  " + name)
 			if i == m.pickProfile {
 				line = accent.Render("> ") + bold.Render(name)
 			}
@@ -1975,7 +1975,7 @@ func (m model) View() string {
 		}
 		return m.centered(titled(fmt.Sprintf("%s 2/%d, the profile", m.flowName(), m.newSteps()), strings.Join(lines, "\n")))
 	case viewNote:
-		text := lipgloss.NewStyle().Width(min(106, max(20, m.width-6))).Render(m.noteText)
+		text := plain.Width(min(106, max(20, m.width-6))).Render(m.noteText)
 		return m.centered(titled(m.noteTitle, text))
 	case viewWaiting:
 		return m.centered(titled(m.waitTitle, pitchFrame(m.ticks, m.keymap.Text("{back} to give up"))))

@@ -20,6 +20,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/install"
 	"github.com/rouxlabs/headcoach/internal/server"
 	"github.com/rouxlabs/headcoach/internal/store"
+	"github.com/rouxlabs/headcoach/internal/theme"
 	"github.com/rouxlabs/headcoach/internal/tmux"
 	"github.com/rouxlabs/headcoach/internal/version"
 )
@@ -51,6 +52,11 @@ func cmdServe(e *env, p parsed) error {
 		if err := tm.Configure(cfg.TmuxSocket(), cfg.TmuxConf(), exe); err != nil {
 			log.Printf("the board's tmux keeps its config: %v", err)
 		}
+	}
+	// A color is no reason to stop the daemon: the web board does without a bad theme.
+	_, bad := theme.List(config.ThemesDir())
+	for _, err := range bad {
+		log.Printf("the web board leaves a theme out: %v", err)
 	}
 	daemon := server.New(cfg, st, tm)
 	daemon.Token, daemon.TokenFile = token, config.TokenPath()

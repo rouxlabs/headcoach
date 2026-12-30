@@ -483,14 +483,14 @@ func tableLines(columns []column, widths []int, rows [][]cell, cursor, width int
 	}
 	line := func(cells []cell, background bool) string {
 		var out strings.Builder
-		readable := background && active.cursorText == "" && faded(cells)
+		readable := background && active.CursorText == "" && faded(cells)
 		// look puts a style on the cursor bar, on the row under the cursor.
 		look := func(style lipgloss.Style) lipgloss.Style {
 			if !background {
 				return style
 			}
-			if active.cursorText != "" && !glowing(style) { // a light cursor bar needs dark text on it
-				style = style.Foreground(lipgloss.Color(active.cursorText))
+			if active.CursorText != "" && !glowing(style) { // a light cursor bar needs dark text on it
+				style = style.Foreground(lipgloss.Color(active.CursorText))
 			}
 			return style.Background(selected)
 		}
@@ -501,8 +501,8 @@ func tableLines(columns []column, widths []int, rows [][]cell, cursor, width int
 			gap := plain
 			if background {
 				gap = plain.Background(selected)
-				if active.cursorText != "" && !glowing(piece.style) {
-					gap = gap.Foreground(lipgloss.Color(active.cursorText))
+				if active.CursorText != "" && !glowing(piece.style) {
+					gap = gap.Foreground(lipgloss.Color(active.CursorText))
 				}
 			}
 			if piece.parts == nil {
@@ -1045,7 +1045,7 @@ func pitchFrame(ticks int, wayOut string) string {
 	if ticks < 5 {
 		figure = pitching
 	}
-	ground := dim.Foreground(lipgloss.Color(active.done))
+	ground := dim.Foreground(lipgloss.Color(active.Done))
 	var out strings.Builder
 	out.WriteString("Your question is being thrown to the agents,\nwaiting for the ball to arrive.\n\n")
 	for row := 0; row < 3; row++ {

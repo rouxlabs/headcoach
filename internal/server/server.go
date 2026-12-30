@@ -33,6 +33,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/review"
 	"github.com/rouxlabs/headcoach/internal/sh"
 	"github.com/rouxlabs/headcoach/internal/store"
+	"github.com/rouxlabs/headcoach/internal/theme"
 	"github.com/rouxlabs/headcoach/internal/tmux"
 	"github.com/rouxlabs/headcoach/internal/transcript"
 	"github.com/rouxlabs/headcoach/internal/usage"
@@ -1209,7 +1210,13 @@ func (s *Server) meta(r *http.Request) (any, error) {
 	sort.Strings(dirs)
 	meta := api.Meta{
 		Version: version.Version, Profiles: s.cfg.ProfileNames(), Dirs: dirs,
-		Tmux: s.canOpen(), PrivateTmux: s.cfg.PrivateTmux, Theme: s.cfg.Theme,
+		Tmux: s.canOpen(), PrivateTmux: s.cfg.PrivateTmux, Theme: s.cfg.Theme, Themes: []api.Theme{},
+	}
+	// Read each time, so that a reload of the page shows a theme being edited; the daemon told of the bad
+	// ones when it started.
+	users, _ := theme.List(config.ThemesDir())
+	for _, u := range users {
+		meta.Themes = append(meta.Themes, api.Theme{Name: u.Name, Extends: u.Extends, Colors: u.Colors(), Teams: u.Teams()})
 	}
 	for _, id := range store.States {
 		meta.States = append(meta.States, api.State{ID: id, Name: store.StateNames[id]})

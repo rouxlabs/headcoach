@@ -9,9 +9,38 @@
 <link rel="apple-touch-icon" href="/icon-192.png">
 <meta name="theme-color" content="#2b5fd9">
 <script>
+const PALETTES = ["terminal", "bright", "nord", "k9s"];
+// The variables each color of a theme file sets. The web board has no cursor bar.
+const ROLES = {
+  text: ["--fg"], muted: ["--muted", "--idle"], heading: ["--heading"], accent: ["--accent"], alarm: ["--hot"], warm: ["--warm"],
+  running: ["--run"], needs: ["--need"], review: ["--rev"], done: ["--done"], parked: ["--profile"],
+};
+const TEAMS = 6;
+// light tells whether a hex color is a light one.
+const light = hex => [.299, .587, .114].reduce((sum, w, i) => sum + w * parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16), 0) > 140;
+// paint draws the page in a theme: a built-in one by its name, or one of the user's, which the daemon
+// sends as what it changes in the built-in one it extends.
+function paint(theme) {
+  const root = document.documentElement, own = typeof theme === "object" ? theme : null, base = own ? own.extends : theme;
+  root.removeAttribute("style");
+  for (const key of ["palette", "own", "theme"]) delete root.dataset[key];
+  if (base !== "terminal") root.dataset.palette = base;
+  if (!own) return;
+  root.dataset.own = "";
+  for (const [role, color] of Object.entries(own.colors)) for (const v of ROLES[role] || []) root.style.setProperty(v, color);
+  if (own.colors.accent) root.style.setProperty("--on-accent", light(own.colors.accent) ? "#000000" : "#ffffff");
+  for (let i = 0; own.teams && i < TEAMS; i++) root.style.setProperty(`--team-${i}`, own.teams[i % own.teams.length] || "var(--accent)");
+  // Without a built-in theme's background, the text says which of the two it is made for.
+  if (base === "terminal" && own.colors.text) root.dataset.theme = light(own.colors.text) ? "dark" : "light";
+}
+// palette is the theme picked in the menu, kept by this browser; empty follows the config's theme.
+// ownThemes are the themes the user keeps in files, as the daemon last sent them.
+let palette = "", configTheme = "terminal", ownThemes = [];
+const findTheme = name => PALETTES.includes(name) ? name : ownThemes.find(t => t.name === name);
 try {
-  const p = localStorage.getItem("palette") || localStorage.getItem("config-palette");
-  if (["bright", "nord", "k9s"].includes(p)) document.documentElement.dataset.palette = p;
+  palette = localStorage.getItem("palette") || ""; configTheme = localStorage.getItem("config-palette") || "terminal";
+  ownThemes = JSON.parse(localStorage.getItem("own-themes")) || [];
+  paint(findTheme(palette) || findTheme(configTheme) || "terminal"); // before the first draw: no flash of another theme
 } catch (err) {}
 </script>
 <style>
@@ -46,7 +75,7 @@ try {
   --profile: #2dd4bf;
   color-scheme: dark;
 }
-/* The themes of the terminal board, from internal/tui/theme.go, for theme or the Theme menu.
+/* The themes of the terminal board, from internal/theme/theme.go, for theme or the Theme menu.
    terminal is the light or dark palette above; these are dark whatever the system says. */
 :root[data-palette="bright"] {
   --bg: #121212; --surface: #1c1c1c; --panel: #262626; --line: #3a3a3a;
@@ -70,14 +99,13 @@ try {
   --team-0: #00ffff; --team-1: #ff5fff; --team-2: #87ff00; --team-3: #5fafff; --team-4: #ffd700; --team-5: #d75fff;
   --profile: #00ffff;
 }
-:root[data-palette="bright"], :root[data-palette="nord"], :root[data-palette="k9s"] {
+:root[data-palette="bright"], :root[data-palette="nord"], :root[data-palette="k9s"], :root[data-own] {
   --need-bg: color-mix(in srgb, var(--need) 12%, var(--surface)); --need-line: color-mix(in srgb, var(--need) 45%, var(--surface));
   --you-bg: color-mix(in srgb, var(--rev) 12%, var(--surface)); --you-line: color-mix(in srgb, var(--rev) 40%, var(--surface));
   --agent-bg: color-mix(in srgb, var(--run) 12%, var(--surface)); --agent-line: color-mix(in srgb, var(--run) 40%, var(--surface));
   --tool-bg: color-mix(in srgb, var(--done) 10%, var(--surface)); --tool-line: color-mix(in srgb, var(--done) 35%, var(--surface));
-  --scrim: rgba(0, 0, 0, .6);
-  color-scheme: dark;
 }
+:root[data-palette="bright"], :root[data-palette="nord"], :root[data-palette="k9s"] { --scrim: rgba(0, 0, 0, .6); color-scheme: dark; }
 * { box-sizing: border-box; }
 body {
   background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 14px; line-height: 1.45;
@@ -495,10 +523,6 @@ const foldable = id => id in folded;
 const foldHead = (id, n) => `<div class="col-head fold" role="button" tabindex="0" data-fold="${id}" aria-expanded="${!folded[id]}">` +
   `<span class="dot"></span><h2>${stateName(id)}</h2><span class="n">${n}</span><span class="chev">${folded[id] ? "▸" : "▾"}</span></div>`;
 let sortBy = "state";
-const PALETTES = ["terminal", "bright", "nord", "k9s"];
-// palette is the theme picked in the menu, kept by this browser; empty follows the config's theme.
-let palette = "", configTheme = "terminal";
-try { palette = localStorage.getItem("palette") || ""; configTheme = localStorage.getItem("config-palette") || "terminal"; } catch (err) {}
 try { sortBy = ["idle", "cost", "tokens", "ctx", "kind"].includes(localStorage.getItem("sort")) ? localStorage.getItem("sort") : "state"; } catch (err) {}
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -595,12 +619,11 @@ async function api(method, path, data) {
 }
 
 function applyPalette() {
-  const name = PALETTES.includes(palette) ? palette : PALETTES.includes(configTheme) ? configTheme : "terminal";
-  if (name === "terminal") delete document.documentElement.dataset.palette;
-  else document.documentElement.dataset.palette = name;
+  paint(findTheme(palette) || findTheme(configTheme) || "terminal");
   const menu = $("#palette");
-  menu.innerHTML = `<option value="" title="The theme of the config">${esc(configTheme)} (config)</option>` + PALETTES.map(p => `<option>${p}</option>`).join("");
-  menu.value = PALETTES.includes(palette) ? palette : "";
+  menu.innerHTML = `<option value="" title="The theme of the config">${esc(configTheme)} (config)</option>` +
+    [...PALETTES, ...ownThemes.map(t => t.name)].map(p => `<option>${esc(p)}</option>`).join("");
+  menu.value = findTheme(palette) ? palette : "";
 }
 
 /* ---------- pairing ---------- */
@@ -694,7 +717,7 @@ function cardHtml(t) {
 function teamColor(top) {
   let h = 0x811c9dc5;
   for (const b of new TextEncoder().encode(top)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
-  return `var(--team-${h % 6})`;
+  return `var(--team-${h % TEAMS})`;
 }
 // topOf is the task at the top of the tree a task is in.
 function topOf(t) {
@@ -1238,7 +1261,8 @@ async function boot() {
     renderTabs();
     $("#dirs").innerHTML = meta.dirs.map(d => `<option value="${esc(d)}"></option>`).join("");
     configTheme = meta.theme || "terminal";
-    try { localStorage.setItem("config-palette", configTheme); } catch (err) {}
+    ownThemes = meta.themes || [];
+    try { localStorage.setItem("config-palette", configTheme); localStorage.setItem("own-themes", JSON.stringify(ownThemes)); } catch (err) {}
     applyPalette();
   } catch (err) { if (err.status === 401) return; }
   await refresh(true);

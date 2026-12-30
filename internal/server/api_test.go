@@ -47,6 +47,13 @@ func TestMeta(t *testing.T) {
 	eq(t, f.get("/api/meta").data["tmux"], false)
 	f.cfg.Theme = "nord"
 	eq(t, f.get("/api/meta").data["theme"], "nord")
+
+	eq(t, meta["themes"], []any{})
+	t.Setenv("HC_CONFIG", filepath.Join(f.tmp, "config.toml"))
+	os.MkdirAll(config.ThemesDir(), 0o755)
+	os.WriteFile(filepath.Join(config.ThemesDir(), "dusk.toml"), []byte("extends = \"nord\"\naccent = 214\n"), 0o600)
+	os.WriteFile(filepath.Join(config.ThemesDir(), "bad.toml"), []byte("accnt = 214\n"), 0o600)
+	eq(t, f.get("/api/meta").data["themes"], []any{map[string]any{"name": "dusk", "extends": "nord", "colors": map[string]any{"accent": "#ffaf00"}, "teams": nil}})
 }
 
 func TestIndexPage(t *testing.T) {

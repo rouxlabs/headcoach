@@ -30,6 +30,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/limits"
 	"github.com/rouxlabs/headcoach/internal/sh"
 	"github.com/rouxlabs/headcoach/internal/store"
+	"github.com/rouxlabs/headcoach/internal/theme"
 	"github.com/rouxlabs/headcoach/internal/tmux"
 	"github.com/rouxlabs/headcoach/internal/transcript"
 	"github.com/rouxlabs/headcoach/internal/tui"
@@ -119,7 +120,7 @@ func init() {
 	task := "<task>"
 	commands = []command{
 		{name: "tui", help: "open the terminal board (the default)", run: cmdTUI, flags: []flag{
-			{name: "theme", short: "t", value: true, help: "color theme: " + strings.Join(tui.ThemeNames, ", ")},
+			{name: "theme", short: "t", value: true, help: "color theme: " + strings.Join(theme.Names, ", ") + ", or one of your own: themes/<name>.toml next to the config file"},
 		}},
 		{name: "ls", help: "list tasks as a tree", run: cmdLs, flags: []flag{
 			{name: "all", short: "a", help: "include done tasks"},
@@ -200,6 +201,7 @@ func init() {
 			{name: "config-dir", short: "c", value: true, multi: true, help: "a Claude Code config directory; repeat for several (default: $CLAUDE_CONFIG_DIR or ~/.claude)"},
 		}},
 		{name: "config", args: "[init | keys]", help: "write a commented config file if there is none; keys lists what [keys] in it can set, with the keys now", max: 1, run: cmdConfig},
+		{name: "theme", args: "dump <theme>", help: "print a theme as a file, to start your own from: save it as themes/<name>.toml next to the config file", min: 2, max: 2, run: cmdTheme},
 		{name: "service", args: "[install|uninstall|restart|status]", help: "run the daemon at login", max: 1, run: cmdService},
 		{name: "restart", help: "restart the daemon service", run: cmdRestart},
 		{name: "update", help: "replace hc with the latest release, checked against its SHA256SUMS", run: cmdUpdate, flags: []flag{
@@ -1338,6 +1340,18 @@ func cmdHooks(e *env, p parsed) error {
 	if !remove {
 		e.printf("Sessions started from now on report to the board.\n")
 	}
+	return nil
+}
+
+func cmdTheme(e *env, p parsed) error {
+	if _, err := choice(p, "", "dump"); err != nil {
+		return err
+	}
+	palette, err := theme.Find(config.ThemesDir(), p.args[1])
+	if err != nil {
+		return err
+	}
+	e.printf("%s", theme.Dump(palette))
 	return nil
 }
 
