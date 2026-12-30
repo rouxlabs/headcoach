@@ -4,8 +4,13 @@ All notable changes to headcoach. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-30
+
+Make the board yours: give any action the key you like, such as `detach = "ctrl-q"` when `Ctrl-]` is hard to type on your keyboard, and paint the boards with your own colors in a theme file.
+
 ### Added
 
+- a `[keys]` table in the config gives the actions of the terminal board keys of your own, such as `detach = "ctrl-q"` to leave a session where `Ctrl-]` is hard to type, or `attach = ["a", "enter"]` with `open = "i"`; the help, the header and `hc help` show your keys, `hc config keys` lists every action, and a mistake is told with its line; run `hc restart` after a change of the key that leaves a session
 - your own color themes, for the terminal and the web board: a file `themes/<name>.toml` next to `config.toml` sets the color of each part of the boards, from scratch or on top of a built-in theme with `extends = "nord"`, and `theme = "<name>"`, `HC_THEME` or `hc tui --theme <name>` picks it, or the Theme menu of the web board; `hc theme dump nord` prints a theme as a file to start from, see [Your own theme](README.md#your-own-theme)
 
 ### Changed
@@ -18,7 +23,6 @@ Stay on the board while you work in a session: with `embed = true`, `a` opens th
 
 ### Added
 
-- a `[keys]` table in the config gives the actions of the terminal board keys of your own, such as `detach = "ctrl-q"` to leave a session where `Ctrl-]` is hard to type, or `attach = ["a", "enter"]` with `open = "i"`; the help, the header and `hc help` show your keys, `hc config keys` lists every action, and a mistake is told with its line; run `hc restart` after a change of the key that leaves a session
 - `[[plugins]]` in the config, each with a `name` and a `command`, adds tabs to the terminal board: a tab draws its command live inside the board's frame while `[` and `]` still switch tabs, `a` or `enter` enters it, and `Ctrl-]` gives the keys back to the board; the command starts at the first visit of its tab, runs on when the tab is left, starts again when it has left by itself, and ends with the board; an optional `status` command shows its first line on the tab
 - `graphics = true` in a `[[plugins]]` entry passes the images its command draws with the kitty graphics protocol on to your terminal, such as kitty; the command finds `HC_GRAPHICS=kitty` in its environment; in tmux, set `allow-passthrough on`
 - `enter = true` in a `[[plugins]]` entry enters the plugin as soon as the board lands on its tab, without `a`; press `Ctrl-]` before `[` or `]` to walk on
@@ -184,7 +188,8 @@ The first public release of headcoach. `hc` puts every Claude Code session on on
 - `hc update`, or `u` on the board, installs the latest release, checked against its `SHA256SUMS`
 - four themes: `terminal`, `bright`, `nord` and `k9s`
 
-[Unreleased]: https://github.com/rouxlabs/headcoach/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/rouxlabs/headcoach/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/rouxlabs/headcoach/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/rouxlabs/headcoach/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/rouxlabs/headcoach/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/rouxlabs/headcoach/compare/v1.4.0...v1.5.0
