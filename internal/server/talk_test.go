@@ -287,6 +287,50 @@ func TestTalkHeardMarksWhereTheAnswerStarts(t *testing.T) {
 	eq(t, got, []heard{state("running", ""), heardOf(third.str("talk"), "and the docs"), says("Docs are done.", true), state("done", "")})
 }
 
+// Claude Code runs the prompt hook as soon as it queues what you said, while the turn before still
+// runs: that turn's last words come before heard, whichever of its Stop hook and your prompt shows first.
+func TestTalkQueuedWordsAreHeardOnceTheMasterReadsThem(t *testing.T) {
+	for name, stopFirst := range map[string]bool{"the Stop hook first": true, "the prompt first": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			path := f.liveMaster()
+			f.hook("Stop", "s1", obj{"last_assistant_message": ""})
+			// News from a task: a turn that has written nothing yet.
+			f.hook("UserPromptSubmit", "s1", obj{"prompt": "news"})
+			f.writes(path, `{"type":"user","message":{"content":"news"}}`)
+			f.tmux.onSend = func(text string) { go f.hook("UserPromptSubmit", "s1", obj{"prompt": text}) }
+			talked := f.post("/api/talk", obj{"text": "status"})
+			if talked.status != 202 {
+				t.Fatalf("talk answered %d %s", talked.status, talked.raw)
+			}
+			f.srv.followMaster()
+			got, cursor := f.heardSince(talked.str("cursor"))
+			eq(t, len(got), 0)
+
+			stop := func() { f.hook("Stop", "s1", obj{"last_assistant_message": "Two tasks wait."}) }
+			f.writes(path, agentText("Two tasks wait."))
+			if stopFirst {
+				stop()
+			}
+			f.writes(path, voiced("status"))
+			f.srv.followMaster()
+			if !stopFirst {
+				stop()
+			}
+			f.writes(path, agentText("All quiet."))
+			f.hook("Stop", "s1", obj{"last_assistant_message": "All quiet."})
+			got, _ = f.heardSince(cursor)
+			var spoken []heard
+			for _, ev := range got {
+				if ev.Name != "state" {
+					spoken = append(spoken, ev)
+				}
+			}
+			eq(t, spoken, []heard{says("Two tasks wait.", true), heardOf(talked.str("talk"), "status"), says("All quiet.", true)})
+		})
+	}
+}
+
 func TestTalkWaitsForTheTranscriptWhenTheStopHookIsEarly(t *testing.T) {
 	f := newFixture(t)
 	path := f.liveMaster()
@@ -381,20 +425,22 @@ func TestTalkATurnWithNoStopIsOverBeforeTheNextHeard(t *testing.T) {
 	f.writes(path, voiced("status"), agentText("All quiet."))
 	f.hook("Stop", "s1", obj{"last_assistant_message": "All quiet."})
 	got, _ := f.heardSince(talked.str("cursor"))
-	eq(t, got, []heard{says("API Error: 529 overloaded.", false), heardOf(talked.str("talk"), "status"),
+	eq(t, got, []heard{says("API Error: 529 overloaded.", true), heardOf(talked.str("talk"), "status"),
 		says("All quiet.", true), state("done", "")})
 }
 
 // Each message is heard whole: "yes" is not heard in "yes please", and two on one line are two.
 func TestTalkHeardTakesWholeMessages(t *testing.T) {
 	f := newFixture(t)
-	f.liveMaster()
+	path := f.liveMaster()
 	yes := f.post("/api/talk", obj{"text": "yes"})
 	please := f.post("/api/talk", obj{"text": "yes please"})
-	f.hook("UserPromptSubmit", "s1", obj{"prompt": "[voice] yes please"})
+	f.writes(path, voiced("yes please"))
+	f.srv.followMaster()
 	got, cursor := f.heardSince(yes.str("cursor"))
 	eq(t, got, []heard{heardOf(please.str("talk"), "yes please")})
-	f.hook("UserPromptSubmit", "s1", obj{"prompt": "[voice] no [voice] yes"})
+	f.writes(path, voiced("no [voice] yes"))
+	f.srv.followMaster()
 	got, _ = f.heardSince(cursor)
 	eq(t, got, []heard{heardOf(yes.str("talk"), "yes")})
 }

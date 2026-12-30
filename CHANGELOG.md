@@ -22,6 +22,10 @@ Stay on the board while you work in a session: with `embed = true`, `a` opens th
 - `tab` and `Ctrl-\` on the terminal board open the recent tasks in a box over the board, the size of the popup a session opens them in, instead of on a blank screen
 - `Ctrl-\` opens the recent tasks in every view of the terminal board: over a session or a plugin in the frame, which no longer get the key, over the help, a question, the detail of a task or a line you are typing; a box that waits for a key is closed first
 
+### Fixed
+
+- words said to the master while it works are `heard` once it reads them, no longer as soon as Claude Code queues them: the end of the turn before no longer passes for the answer, which `hc talk` then stopped at
+
 ## [1.6.0] - 2026-12-22
 
 See only one profile's tasks: the board gets a tab per profile, `[` and `]` on the terminal board or a click on the web board. A task can say what drives it, a merge request, a todo, an open question or the tasks it leads, and `tracked` marks the ones that say nothing. With `spotify = true` the terminal board shows the track Spotify plays and steers it with `<`, `=` and `>`, or a click on its buttons with `mouse = true`.
