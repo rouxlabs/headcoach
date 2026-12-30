@@ -26,6 +26,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/format"
 	"github.com/rouxlabs/headcoach/internal/herdr"
 	"github.com/rouxlabs/headcoach/internal/install"
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/limits"
 	"github.com/rouxlabs/headcoach/internal/sh"
 	"github.com/rouxlabs/headcoach/internal/store"
@@ -81,9 +82,9 @@ var (
 		cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = environ, os.Stdin, tmux.QuietDetach(os.Stdout), os.Stderr
 		return cmd.Run()
 	}
-	// runHerdrAttach runs a herdr agent attach in this terminal, Ctrl-] coming back.
-	runHerdrAttach = func(argv []string) error {
-		return herdr.NewAttach(argv).Run()
+	// runHerdrAttach runs a herdr agent attach in this terminal, which the keys of detach leave.
+	runHerdrAttach = func(argv []string, detach []keys.Key) error {
+		return herdr.NewAttach(argv, detach).Run()
 	}
 	openBrowser = func(url string) error {
 		opener := "xdg-open"
@@ -151,10 +152,10 @@ func init() {
 		{name: "inbox", args: "[" + task + "]", help: "what a task heard from the tasks it drives, and what waits to be said (default: self)", max: 1, run: cmdInbox, flags: []flag{jsonFlag}},
 		{name: "review", help: "list the tasks in Review, the one waiting longest first, with their change", run: cmdReview, flags: []flag{jsonFlag}},
 		{name: "start", args: task, help: "start or resume a task in a new tmux window", min: 1, max: 1, run: cmdStart},
-		{name: "attach", args: task, help: "enter a task's session from this terminal; Ctrl-] comes back", min: 1, max: 1, run: cmdAttach},
-		{name: "switch", help: "pick one of the last 10 tasks you entered, the latest first, and enter it; Ctrl-\\ opens it inside a session", run: cmdSwitch, flags: []flag{
+		{name: "attach", args: task, help: "enter a task's session from this terminal; {Detach} comes back", min: 1, max: 1, run: cmdAttach},
+		{name: "switch", help: "pick one of the last 10 tasks you entered, the latest first, and enter it; {Recent_anywhere} opens it inside a session", run: cmdSwitch, flags: []flag{
 			{name: "popup", help: "in a tmux popup: the terminal around it enters the task"},
-			{name: "last", help: "from a tmux key: the terminal it came from goes straight back to the last task, as Ctrl-^ does"},
+			{name: "last", help: "from a tmux key: the terminal it came from goes straight back to the last task, as {Last_task} does"},
 		}},
 		{name: "ask", args: task + " [question]...", help: "ask about a task without touching its session; no question means a summary", min: 1, max: -1, run: cmdAsk},
 		{name: "reply", args: task + " <text>...", help: "send a message to a task's session, or the answer to its question; from a session, it names its sender", min: 2, max: -1, run: cmdReply},
@@ -198,7 +199,7 @@ func init() {
 		{name: "hooks", args: "[install|uninstall|print]", help: "connect Claude Code to the board", max: 1, run: cmdHooks, flags: []flag{
 			{name: "config-dir", short: "c", value: true, multi: true, help: "a Claude Code config directory; repeat for several (default: $CLAUDE_CONFIG_DIR or ~/.claude)"},
 		}},
-		{name: "config", args: "[init]", help: "write a commented config file if there is none", max: 1, run: cmdConfig},
+		{name: "config", args: "[init | keys]", help: "write a commented config file if there is none; keys lists what [keys] in it can set, with the keys now", max: 1, run: cmdConfig},
 		{name: "service", args: "[install|uninstall|restart|status]", help: "run the daemon at login", max: 1, run: cmdService},
 		{name: "restart", help: "restart the daemon service", run: cmdRestart},
 		{name: "update", help: "replace hc with the latest release, checked against its SHA256SUMS", run: cmdUpdate, flags: []flag{
@@ -219,17 +220,30 @@ func find(name string) *command {
 	return nil
 }
 
+// configKeys are the keys of the config, for a text that names them: the default ones when it cannot be
+// read, as what needs it says why.
+func configKeys() keys.Map {
+	cfg, err := config.Load("")
+	if err != nil {
+		return keys.Map{}
+	}
+	return cfg.Keys
+}
+
 func usage(w io.Writer) {
+	keymap := configKeys()
 	fmt.Fprint(w, "hc: a task board for Claude Code sessions.\n\nUsage: hc [--url URL] [command] [options]\n\nCommands:\n")
 	for _, c := range commands {
-		fmt.Fprintf(w, "  %-9s %s\n", c.name, c.help)
+		fmt.Fprintf(w, "  %-9s %s\n", c.name, keymap.Text(c.help))
 	}
 	fmt.Fprint(w, "\nOptions:\n  --url URL  daemon address (default: $HC_URL, else the config file)\n  --version  print the version\n"+
 		"\nEvery <task> accepts a unique prefix of its id. `hc <command> --help` shows the options of a command.\n")
 }
 
 func (c *command) usage(w io.Writer) {
-	fmt.Fprintf(w, "Usage: %s\n\n%s\n", strings.TrimSpace("hc "+c.name+" "+c.args), strings.ToUpper(c.help[:1])+c.help[1:])
+	keymap := configKeys()
+	help := keymap.Text(c.help)
+	fmt.Fprintf(w, "Usage: %s\n\n%s\n", strings.TrimSpace("hc "+c.name+" "+c.args), strings.ToUpper(help[:1])+help[1:])
 	if len(c.flags) > 0 {
 		fmt.Fprint(w, "\nOptions:\n")
 	}
@@ -241,7 +255,7 @@ func (c *command) usage(w io.Writer) {
 		if f.value {
 			names += " VALUE"
 		}
-		fmt.Fprintf(w, "  %-22s %s\n", names, f.help)
+		fmt.Fprintf(w, "  %-22s %s\n", names, keymap.Text(f.help))
 	}
 }
 
@@ -513,7 +527,7 @@ func cmdShow(e *env, p parsed) error {
 		state += "  (no live session)"
 	}
 	persona := orDash(t.Persona)
-	where := orDash(map[string]string{"hc": "the board's own tmux, Ctrl-] detaches", "own": "your tmux", "herdr": "Herdr"}[t.Tmux])
+	where := orDash(map[string]string{"hc": configKeys().Text("the board's own tmux, {Detach} detaches"), "own": "your tmux", "herdr": "Herdr"}[t.Tmux])
 	e.printf("%s\n\n", t.Title)
 	lines := [][2]string{
 		{"task", t.ID}, {"state", state}, {"repo", t.Repo}, {"branch", t.Branch}, {"dir", t.Cwd},
@@ -1072,7 +1086,7 @@ func cmdSwitch(e *env, p parsed) error {
 	client := os.Getenv("HC_CLIENT")
 	popup, last := p.has("popup"), p.has("last")
 	if (popup || last) && client == "" {
-		return errors.New("hc switch --popup and --last run from Ctrl-\\ and Ctrl-^ inside a session of the board's tmux; use hc switch")
+		return errors.New(configKeys().Text("hc switch --popup and --last run from {Recent_anywhere} and {Last_task} inside a session of the board's tmux; use hc switch"))
 	}
 	var t *api.Task
 	if last {
@@ -1094,7 +1108,7 @@ func cmdSwitch(e *env, p parsed) error {
 		if err != nil {
 			return err
 		}
-		if t, err = runSwitch(e.client, cfg.Theme, os.Getenv("HC_TASK")); err != nil || t == nil {
+		if t, err = runSwitch(e.client, cfg.Theme, cfg.Keys, os.Getenv("HC_TASK")); err != nil || t == nil {
 			return err
 		}
 		if !popup {
@@ -1103,7 +1117,7 @@ func cmdSwitch(e *env, p parsed) error {
 	}
 	// In the board's tmux, as the session the key came from: the terminal moves to the task's session,
 	// as tmux moves between sessions. Anywhere else, a new attach takes the terminal over, and the one
-	// before waits under it until Ctrl-].
+	// before waits under it until that one is left.
 	fresh, err := e.client.Task(t.ID)
 	if err != nil {
 		return err
@@ -1126,8 +1140,8 @@ func cmdSwitch(e *env, p parsed) error {
 
 // enter takes this terminal into a task's session, wherever it runs, starting it when needed.
 func enter(e *env, id string) error {
-	// Ctrl-\ pressed again while a switch hands the terminal over is no reason to die: it is caught and
-	// dropped. Caught, not ignored, so that what runs next still gets it.
+	// Ctrl-\ pressed again while a switch hands the terminal over, a quit to a terminal, is no reason to die:
+	// it is caught and dropped. Caught, not ignored, so that what runs next still gets it.
 	quits := make(chan os.Signal, 1)
 	signal.Notify(quits, syscall.SIGQUIT)
 	defer func() { signal.Stop(quits); close(quits) }()
@@ -1144,7 +1158,11 @@ func enter(e *env, id string) error {
 		return err
 	}
 	if len(attach) > 0 && t.Tmux == "herdr" {
-		return runHerdrAttach(attach)
+		cfg, err := config.Load("")
+		if err != nil {
+			return err
+		}
+		return runHerdrAttach(attach, cfg.Keys.Of(keys.Detach))
 	}
 	if len(attach) > 0 {
 		return runAttach(attach, tmux.AttachEnv())
@@ -1282,7 +1300,7 @@ func cmdTUI(e *env, p parsed) error {
 		return err
 	}
 	state := filepath.Dir(cfg.DB)
-	return runTUI(e.client, p.get("theme", cfg.Theme), cfg.Workdir, cfg.ProfileNames(), cfg.Plugins,
+	return runTUI(e.client, p.get("theme", cfg.Theme), cfg.Workdir, cfg.ProfileNames(), cfg.Plugins, cfg.Keys,
 		filepath.Join(state, "columns"), filepath.Join(state, "tab"), filepath.Join(state, "welcomed"), cfg.Mouse, cfg.Spotify, len(cfg.Tracked) > 0, cfg.Embed)
 }
 
@@ -1324,8 +1342,12 @@ func cmdHooks(e *env, p parsed) error {
 }
 
 func cmdConfig(e *env, p parsed) error {
-	if _, err := choice(p, "init", "init"); err != nil {
+	action, err := choice(p, "init", "init", "keys")
+	if err != nil {
 		return err
+	}
+	if action == "keys" {
+		return listKeys(e)
 	}
 	path, created, err := install.InitConfig()
 	if err != nil {
@@ -1335,6 +1357,23 @@ func cmdConfig(e *env, p parsed) error {
 		e.printf("wrote %s\n", path)
 	} else {
 		e.printf("kept the existing %s\n", path)
+	}
+	return nil
+}
+
+// listKeys prints the actions of [keys] in the config, with the keys they have now.
+func listKeys(e *env) error {
+	cfg, err := config.Load("")
+	if err != nil {
+		return err
+	}
+	e.printf("%-16s %-20s %s\n", "ACTION", "KEYS", "WHAT IT DOES")
+	for _, b := range keys.Bindings {
+		var now []string
+		for _, k := range cfg.Keys.Of(b.Action) {
+			now = append(now, string(k))
+		}
+		e.printf("%-16s %-20s %s\n", b.Action, orDash(strings.Join(now, " ")), b.Does)
 	}
 	return nil
 }

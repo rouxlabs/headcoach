@@ -86,10 +86,10 @@ func (m model) checked(msg checkedMsg) (tea.Model, tea.Cmd) {
 	// A y or n typed into the input line, or meant for another question, must not answer this one; nor
 	// may it open over ticked tasks.
 	if m.asking != "" || m.confirm != nil || m.selecting {
-		m.say(tag+" is out: press u once you are done to install it", false)
+		m.say(tag+m.keymap.Text(" is out: press {update} once you are done to install it"), false)
 		return m, nil
 	}
-	text := "Install " + tag + ", checked against SHA256SUMS?  y / n"
+	text := "Install " + tag + ", checked against SHA256SUMS?" + m.yesNo()
 	if notes := strings.TrimSpace(msg.rel.Notes); notes != "" {
 		text = notes + "\n\n" + text
 	}

@@ -1,7 +1,6 @@
 package herdr
 
 import (
-	"bytes"
 	"io"
 	"os"
 	"os/exec"
@@ -14,11 +13,9 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/creack/pty"
 	"github.com/muesli/cancelreader"
-)
 
-// DetachKey is Ctrl-], the board's one key to leave a session. Herdr's own detach is a prefix key that a
-// Herdr around hc would take for itself, so Ctrl-] hangs the attach client up instead: the agent runs on.
-const DetachKey = 0x1d
+	"github.com/rouxlabs/headcoach/internal/keys"
+)
 
 // env is the environment of a herdr command: none of the HERDR_ variables of a pane hc may run in, nor TMUX.
 func env() []string {
@@ -39,33 +36,29 @@ func AttachCommand(pane, socket string) []string {
 // AttachEnv is the environment to attach with.
 func AttachEnv() []string { return env() }
 
-// detachSeq is Ctrl-] once the attached Herdr has turned on the kitty keyboard protocol, which it does, or
-// xterm's modifyOtherKeys: `CSI 93;5u`, with caps or num lock and a press event type, or `CSI 27;5;93~`.
-var detachSeq = regexp.MustCompile(`\x1b\[93;(5|69|133|197)(:1)?u|\x1b\[27;5;93~`)
-
-// BeforeDetach returns the keys typed before Ctrl-], and whether Ctrl-] was typed.
-func BeforeDetach(keys []byte) ([]byte, bool) {
-	i := bytes.IndexByte(keys, DetachKey)
-	if loc := detachSeq.FindIndex(keys); loc != nil && (i < 0 || loc[0] < i) {
-		i = loc[0]
+// BeforeDetach returns the keys typed before one that leaves, which way matches in any form a terminal
+// sends it: the attached Herdr turns on the kitty keyboard protocol, or xterm's modifyOtherKeys. It says
+// whether one was typed. Herdr's own detach is a prefix key that a Herdr around hc would take for itself, so
+// the board's key hangs the attach client up instead: the agent runs on.
+func BeforeDetach(typed []byte, way *regexp.Regexp) ([]byte, bool) {
+	if at := way.FindIndex(typed); at != nil {
+		return typed[:at[0]], true
 	}
-	if i >= 0 {
-		return keys[:i], true
-	}
-	return keys, false
+	return typed, false
 }
 
 // Attach runs an attach command in a terminal of its own, and passes this terminal through to it until the
-// command leaves or Ctrl-] hangs it up. It is a tea.ExecCommand, for the board.
+// command leaves or a key that leaves a session hangs it up. It is a tea.ExecCommand, for the board.
 type Attach struct {
 	argv           []string
+	way            *regexp.Regexp // the keys that leave
 	stdin          io.Reader
 	stdout, stderr io.Writer
 }
 
-// NewAttach builds an Attach on the process's own terminal.
-func NewAttach(argv []string) *Attach {
-	return &Attach{argv: argv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}
+// NewAttach builds an Attach on the process's own terminal, which the keys of detach leave.
+func NewAttach(argv []string, detach []keys.Key) *Attach {
+	return &Attach{argv: argv, way: keys.Pattern(detach), stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}
 }
 
 func (a *Attach) SetStdin(r io.Reader)  { a.stdin = r }
@@ -108,18 +101,18 @@ func (a *Attach) Run() error {
 	}()
 
 	// A read left waiting after the attach would eat the board's next key: it is canceled on the way out.
-	keys, err := cancelreader.NewReader(a.stdin)
+	input, err := cancelreader.NewReader(a.stdin)
 	if err != nil {
 		return err
 	}
-	defer keys.Close()
-	defer keys.Cancel()
+	defer input.Close()
+	defer input.Cancel()
 	var hungUp atomic.Bool
 	go func() {
 		buf := make([]byte, 4096)
 		for {
-			n, err := keys.Read(buf)
-			typed, detach := BeforeDetach(buf[:n])
+			n, err := input.Read(buf)
+			typed, detach := BeforeDetach(buf[:n], a.way)
 			if len(typed) > 0 {
 				if _, werr := inner.Write(typed); werr != nil {
 					return

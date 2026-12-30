@@ -14,25 +14,25 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 const (
-	detachKey = "C-]"
-	// DetachHint is shown when a terminal enters a session of the board's own tmux server.
-	DetachHint = "Ctrl-] returns to where you came from, Ctrl-\\ lists the recent tasks, Ctrl-^ goes to the last one"
-	// MainSessionHint replaces DetachHint when a sub-agent's row was entered: it has no terminal of its own.
-	MainSessionHint = "Sub-agents run inside this main session. " + DetachHint
-	// privateBase is the start of the board's own tmux config: no status bar, no prefix key, one key to
-	// leave. It should feel like plain Claude.
+	// MainSessionHint goes before the hint on entry when a sub-agent's row was entered: it has no terminal
+	// of its own.
+	MainSessionHint = "Sub-agents run inside this main session. "
+	// privateBase is the start of the board's own tmux config: no status bar, no prefix key. With one key to
+	// leave, it should feel like plain Claude.
 	privateBase = `set -g status off
 set -g prefix None
 unbind-key -a
-bind-key -n ` + detachKey + ` detach-client
 set -g mouse on
 set -g history-limit 50000
 set -g default-size 200x50
@@ -49,12 +49,24 @@ set -s extended-keys on
 	jump = ` set-environment -F HC_CLIENT '#{client_name}' \; run-shell -b '"${HC_BIN:-hc}" switch --last'` + "\n"
 )
 
-// privateConf configures the board's own tmux server: privateBase, then, when popup says this tmux
-// has popups enough for it, Ctrl-\ to switch to a recent task, and Ctrl-^ to go straight back to the
-// last one, Ctrl-Tab too where the terminal tells it from Tab. bin is the hc the switcher runs; empty, or a path tmux cannot quote, leaves it to
-// the PATH.
-func privateConf(bin string, popup bool) string {
-	conf := privateBase
+// bind has each key of an action run a command, in every session.
+func bind(ks []keys.Key, command string) string {
+	var out strings.Builder
+	for _, k := range ks {
+		out.WriteString(bound + "'" + k.Tmux() + "'" + command)
+	}
+	return out.String()
+}
+
+// bound starts the line of a key in the config of the board's own tmux server.
+const bound = "bind-key -n "
+
+// privateConf configures the board's own tmux server: privateBase and the key that leaves a session, then,
+// when popup says this tmux has popups enough for it, the one to switch to a recent task, and the one to go
+// straight back to the last one. bin is the hc the switcher runs; empty, or a path tmux cannot quote, leaves
+// it to the PATH.
+func privateConf(bin string, popup bool, keymap keys.Map) string {
+	conf := privateBase + bind(keymap.Of(keys.Detach), " detach-client\n")
 	if !popup {
 		return conf
 	}
@@ -63,7 +75,24 @@ func privateConf(bin string, popup bool) string {
 	} else {
 		conf += "set-environment -gu HC_BIN\n" // not the one an earlier config left on a running server
 	}
-	return conf + `bind-key -n 'C-\'` + switcher + "bind-key -n 'C-^'" + jump + "bind-key -n C-Tab" + jump
+	return conf + bind(keymap.Of(keys.RecentAnywhere), switcher) + bind(keymap.Of(keys.LastTask), jump)
+}
+
+// unbound are the keys a config binds and the next one does not: a server that runs keeps them until told.
+func unbound(before, after string) []string {
+	var out []string
+	for _, line := range strings.Split(before, "\n") {
+		rest, ok := strings.CutPrefix(line, bound)
+		if !ok {
+			continue
+		}
+		key, _, _ := strings.Cut(rest, " ")
+		key = strings.Trim(key, "'")
+		if !strings.Contains(after, bound+"'"+key+"' ") {
+			out = append(out, key)
+		}
+	}
+	return out
 }
 
 var tmuxVersion = regexp.MustCompile(`(\d+)\.(\d+)`)
@@ -80,8 +109,8 @@ func popups(v string) bool {
 	return major > 3 || major == 3 && minor >= 2
 }
 
-// keys are the only keys SendKeys presses: enough to answer a dialog, not enough to type a command.
-var keys = map[string]bool{
+// pressable are the only keys SendKeys presses: enough to answer a dialog, not enough to type a command.
+var pressable = map[string]bool{
 	"Enter": true, "Escape": true, "Up": true, "Down": true, "Left": true, "Right": true, "Tab": true,
 	"BTab": true, "Space": true, "y": true, "n": true,
 	"0": true, "1": true, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true, "8": true, "9": true,
@@ -91,13 +120,13 @@ var keys = map[string]bool{
 func CheckKeys(pressed []string) error {
 	ok := len(pressed) > 0
 	for _, key := range pressed {
-		ok = ok && keys[key]
+		ok = ok && pressable[key]
 	}
 	if ok {
 		return nil
 	}
-	names := make([]string, 0, len(keys))
-	for key := range keys {
+	names := make([]string, 0, len(pressable))
+	for key := range pressable {
 		names = append(names, key)
 	}
 	sort.Strings(names)
@@ -123,6 +152,9 @@ type paneCache struct {
 
 // Client runs tmux commands. The zero value is ready to use.
 type Client struct {
+	// Keys are the keys the board's own server takes from its sessions.
+	Keys keys.Map
+
 	mu    sync.Mutex
 	cache map[string]paneCache // by socket
 }
@@ -441,14 +473,18 @@ func (c *Client) Configure(socket, conf, bin string) error {
 		return err
 	}
 	version, _ := run("", "", "-V")
-	want := privateConf(bin, popups(version))
-	if current, err := os.ReadFile(conf); err == nil && string(current) == want {
+	want := privateConf(bin, popups(version), c.Keys)
+	current, err := os.ReadFile(conf)
+	if err == nil && string(current) == want {
 		return nil
 	}
 	if err := os.WriteFile(conf, []byte(want), 0o644); err != nil {
 		return err
 	}
 	if _, err := run(socket, "", "list-sessions"); err == nil {
+		for _, key := range unbound(string(current), want) {
+			_, _ = run(socket, "", "unbind-key", "-n", key)
+		}
 		_, _ = run(socket, "", "source-file", conf) // the sessions run on anyway, with the old keys
 	}
 	return nil
@@ -503,8 +539,28 @@ func Tell(client, text string) error {
 
 // AttachCommand is the command that puts a terminal inside a session of the private server, with the
 // way out shown.
-func AttachCommand(pane, socket string) []string {
-	return append(AttachQuiet(pane, socket), ";", "display-message", "-d", "3000", DetachHint)
+func AttachCommand(pane, socket string, keymap keys.Map) []string {
+	hint := keymap.Text("{Detach} returns to where you came from")
+	if len(keymap.Of(keys.RecentAnywhere)) > 0 {
+		hint += keymap.Text(", {Recent_anywhere} lists the recent tasks")
+	}
+	if len(keymap.Of(keys.LastTask)) > 0 {
+		hint += keymap.Text(", {Last_task} goes to the last one")
+	}
+	return append(append(AttachQuiet(pane, socket), hintCommand...), hint)
+}
+
+// hintCommand shows the hint that follows it, after an attach.
+var hintCommand = []string{";", "display-message", "-d", "3000"}
+
+// HintWords is how many words the hint adds to an attach command.
+const HintWords = 5
+
+// Hinted tells whether an attach command ends with a hint, its last word. The daemon that made it may run
+// with other keys than this hc.
+func Hinted(command []string) bool {
+	from := len(command) - HintWords
+	return from >= 0 && slices.Equal(command[from:len(command)-1], hintCommand)
 }
 
 // AttachQuiet is AttachCommand without the way out shown, for a client that has its own.

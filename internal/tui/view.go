@@ -12,6 +12,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/api"
 	"github.com/rouxlabs/headcoach/internal/board"
 	"github.com/rouxlabs/headcoach/internal/format"
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/limits"
 	"github.com/rouxlabs/headcoach/internal/store"
 	"github.com/rouxlabs/headcoach/internal/usage"
@@ -45,77 +46,81 @@ var (
 const (
 	gauge        = " ▁▂▃▄▅▆▇█"
 	headerHeight = 6 // lines of the k9s-style block above the table
-	help         = `j / k, arrows   move the cursor
-g / G           go to the top or the bottom; pgup / pgdn move a page
-a               attach: enter the session in this terminal, Ctrl-] comes back; a sub-agent enters
-                its main session; with embed = true the session shows inside the board's frame
-tab             recent tasks: the last 10 you entered, the latest first; tab moves, enter, a or the
-                number enters one; Ctrl-\ opens them in every view, a session or a plugin in the
-                frame included, where the board takes the key; in a session that has the whole
-                terminal it opens them in a box of tmux, and Ctrl-^ goes straight back to the last one
-enter           open the task: metadata, history, session log
-tab             in an open task: pick in turn the ids of the tasks it names, shift+tab goes back,
-                enter opens the one picked, escape stops; with mouse = true in the config, a click
-                opens one, and Option-drag on macOS or Shift-drag elsewhere selects text
-r               reply to the session; on a question, answer it in its "Type something" option
-q               question: ask about the session without touching it; enter alone gives a summary
-t               title: rename the task
-m               move the task to another state
-p               park the task: close its tmux pane, keep the session for later
-A               adopt: swallow a session from your own tmux into the board's tmux
-s               start or resume the session in a new tmux window
-n               new task: its folder (tab lists the folders, a missing one is created), the profile when
-                several are configured, then its title; the terminal then drops into the new
-                session, where you type the prompt yourself
-c               copy: a new task in the folder and with the profile of this one; you give its title
-x               delete the task and the tasks under it; y keeps their Claude sessions, k ends those
-                in the board's tmux too
-X               delete the task in 10 minutes, without a question; X again keeps it
-v               select: space ticks the task under the cursor, then x deletes, m moves, p parks or h hides
-                every ticked task after one y / n, escape leaves
-/               fuzzy filter by title, repo or task id, the cursor on the best fit: "hcfz" finds
-                "headcoach fuzzy"; the arrows move the cursor as you type, escape clears
-[ / ]           previous or next tab, with two profiles or more in the config: All, then one per
-                profile, each with the tasks above and below its own; then one tab per [[plugins]]
-                of the config, whose command draws live in the board's frame: a or enter goes
-                in, or with enter = true landing on the tab does, and every key then goes to it
-                until ctrl-] gives the keys back to the board; a plugin with key = "f2" has a key
-                of its own, shown on its tab: in every view of the board, a session in the frame
-                and a line you are typing included, it enters the plugin, where the board takes
-                the key, and in the plugin it goes back to where you were;
-                the command starts at the first visit, runs on when the tab is left, starts
-                again when it has left by itself, and ends with the board; the tab
-                shows what the plugin's status command prints
-:               command line: update, restart, columns, help, q
-u               update: install the latest release, after its notes and a yes; the board reloads itself
-o               order: by state, by idle time, by cost, by tokens used, by context size
-P               pin the task to the top of the board, in any order, or unpin it; a second pin goes
-                under the first
-h               hide a done task, or show a hidden one again
-d               show or hide the hidden done tasks
-S               schedules: tasks that start themselves at a time of day, or on a cron line
-R               review queue: the tasks in Review, the one waiting longest first, with their change
-w               coordinator view: the tasks this one drives, or its parent drives, where each stands
-                and what waits on you among them
-C               columns: show, hide and reorder the columns of the board, kept after a restart
-< = >           previous track, play or pause, next track of Spotify, with spotify = true in the config;
-                the bottom line shows the track, and with mouse = true its buttons ◀◀ ▮▮ ▶▶ take a click
-click           with mouse = true: a tab goes to it, a key the header shows presses it, and
-                <ctrl-]> under a frame does what the key does
-?               this help
-Q               quit (q or escape closes a view)`
+	help         = `{down} / {up}{arrows}	move the cursor
+{top} / {bottom}	go to the top or the bottom; {page_up} / {page_down} move a page
+{attach}	attach: enter the session in this terminal, {Detach} comes back; a sub-agent enters
+	its main session; with embed = true the session shows inside the board's frame
+{recent}	recent tasks: the last 10 you entered, the latest first; {next_task} moves, {choose}, {attach} or the
+	number enters one; {Recent_anywhere} opens them in every view, a session or a plugin in the
+	frame included, where the board takes the key; in a session that has the whole
+	terminal it opens them in a box of tmux, and {Last_task} goes straight back to the last one
+{open}	open the task: metadata, history, session log
+{next_link}	in an open task: pick in turn the ids of the tasks it names, {previous_link} goes back,
+	{choose} opens the one picked, {clear} stops; with mouse = true in the config, a click
+	opens one, and Option-drag on macOS or Shift-drag elsewhere selects text
+{reply}	reply to the session; on a question, answer it in its "Type something" option
+{ask}	question: ask about the session without touching it; enter alone gives a summary
+{rename}	title: rename the task
+{move}	move the task to another state
+{park}	park the task: close its tmux pane, keep the session for later
+{adopt}	adopt: swallow a session from your own tmux into the board's tmux
+{start}	start or resume the session in a new tmux window
+{new}	new task: its folder (tab lists the folders, a missing one is created), the profile when
+	several are configured, then its title; the terminal then drops into the new
+	session, where you type the prompt yourself
+{copy}	copy: a new task in the folder and with the profile of this one; you give its title
+{delete}	delete the task and the tasks under it; {yes} keeps their Claude sessions, {end_sessions} ends those
+	in the board's tmux too
+{delete_later}	delete the task in 10 minutes, without a question; {delete_later} again keeps it
+{select}	select: {tick} ticks the task under the cursor, then {delete} deletes, {move} moves, {park} parks or {hide} hides
+	every ticked task after one {yes} / {no}, {clear} leaves
+{filter}	fuzzy filter by title, repo or task id, the cursor on the best fit: "hcfz" finds
+	"headcoach fuzzy"; the arrows move the cursor as you type, {clear} clears
+{previous_tab} / {next_tab}	previous or next tab, with two profiles or more in the config: All, then one per
+	profile, each with the tasks above and below its own; then one tab per [[plugins]]
+	of the config, whose command draws live in the board's frame: {attach} or {open} goes
+	in, or with enter = true landing on the tab does, and every key then goes to it
+	until {detach} gives the keys back to the board; a plugin with key = "f2" has a key
+	of its own, shown on its tab: in every view of the board, a session in the frame
+	and a line you are typing included, it enters the plugin, where the board takes
+	the key, and in the plugin it goes back to where you were;
+	the command starts at the first visit, runs on when the tab is left, starts
+	again when it has left by itself, and ends with the board; the tab
+	shows what the plugin's status command prints
+{command}	command line: update, restart, columns, help, q
+{update}	update: install the latest release, after its notes and a yes; the board reloads itself
+{order}	order: by state, by idle time, by cost, by tokens used, by context size
+{pin}	pin the task to the top of the board, in any order, or unpin it; a second pin goes
+	under the first
+{hide}	hide a done task, or show a hidden one again
+{show_done}	show or hide the hidden done tasks
+{schedules}	schedules: tasks that start themselves at a time of day, or on a cron line
+{review}	review queue: the tasks in Review, the one waiting longest first, with their change
+{team}	coordinator view: the tasks this one drives, or its parent drives, where each stands
+	and what waits on you among them
+{columns}	columns: show, hide and reorder the columns of the board, kept after a restart
+{previous_track} {play_pause} {next_track}	previous track, play or pause, next track of Spotify, with spotify = true in the config;
+	the bottom line shows the track, and with mouse = true its buttons ◀◀ ▮▮ ▶▶ take a click
+click	with mouse = true: a tab goes to it, a key the header shows presses it, and
+	<{detach}> under a frame does what the key does
+{help}	this help
+{quit}	quit ({back*} closes a view); hc config keys lists the keys the config can change`
+
+	// helpWidth is the column of the keys in a help, welcomeWidth the one in the welcome.
+	helpWidth    = 16
+	welcomeWidth = 9
 )
 
 // welcome is the note the first board shows, to a user who has not met it yet.
 const welcome = `Every Claude Code session shows up here as a task, the moment you send its first prompt.
 A task that waits on you moves to Needs me or Review.
 
-a        enter the session under the cursor, and work in it as in any terminal
-Ctrl-]   leave the session and come back here: it keeps running
-enter    open the task: what it did, its history, its log
-q        ask about the session without interrupting it
-n        start a new session: its folder, its profile, then its title
-?        every key
+{attach}	enter the session under the cursor, and work in it as in any terminal
+{Detach}	leave the session and come back here: it keeps running
+{open}	open the task: what it did, its history, its log
+{ask}	ask about the session without interrupting it
+{new}	start a new session: its folder, its profile, then its title
+{help}	every key
 
 This note shows once. Any key closes it.`
 
@@ -128,53 +133,55 @@ var logo = []string{
 	"             ",
 }
 
-// hint is one key shown in the header, with what it does.
-type hint struct{ key, does string }
-
 // embedHintKeys are the keys of the header while a session is shown in the frame: every other key
 // goes to the session.
-var embedHintKeys = [][]hint{{{"ctrl-]", " back to the board"}}} // the key fills its 8 cells: the space parts them
+var embedHintKeys = [][]hint{{h(keys.Detach, "back to the board")}}
+
+// tabsHint is the pair of keys that go to another tab.
+var tabsHint = hint{"tabs", []keys.Action{keys.PreviousTab, keys.NextTab}, " "}
 
 // watchHintKeys are the keys of the header on the tab of a plugin being watched, and enteredHintKeys
 // once it is entered.
 var (
-	watchHintKeys   = [][]hint{{{"a", "enter"}, {"[ ]", "tabs"}, {"?", "help"}, {"Q", "quit"}}}
-	enteredHintKeys = [][]hint{{{"ctrl-]", " board keys"}}}
+	watchHintKeys   = [][]hint{{h(keys.Attach, "enter"), tabsHint, h(keys.Help, "help"), h(keys.Quit, "quit")}}
+	enteredHintKeys = [][]hint{{h(keys.Detach, "board keys")}}
 )
 
-// hintKeys are the keys shown in the header, k9s style, in columns. The full list is behind ?.
+// hintKeys are the keys shown in the header, k9s style, in columns. The full list is behind the help.
 var hintKeys = [][]hint{
-	{{"a", "attach"}, {"enter", "view"}, {"r", "reply"}, {"t", "title"}, {"m", "move"}, {"p", "park"}},
-	{{"A", "adopt"}, {"s", "start"}, {"n", "new"}, {"x", "delete"}, {"/", "filter"}, {"?", "help"}},
-	{{"S", "schedules"}, {"q", "ask"}, {"o", "order"}, {"d", "done"}, {":", "command"}, {"Q", "quit"}},
-	{{"c", "copy"}, {"R", "review"}, {"u", "update"}, {"v", "select"}, {"C", "columns"}, {"w", "team"}},
+	{h(keys.Attach, "attach"), h(keys.Open, "view"), h(keys.Reply, "reply"), h(keys.Rename, "title"), h(keys.Move, "move"), h(keys.Park, "park")},
+	{h(keys.Adopt, "adopt"), h(keys.Start, "start"), h(keys.New, "new"), h(keys.Delete, "delete"), h(keys.Filter, "filter"), h(keys.Help, "help")},
+	{h(keys.Schedules, "schedules"), h(keys.Ask, "ask"), h(keys.Order, "order"), h(keys.ShowDone, "done"), h(keys.Command, "command"), h(keys.Quit, "quit")},
+	{h(keys.Copy, "copy"), h(keys.Review, "review"), h(keys.Update, "update"), h(keys.Select, "select"), h(keys.Columns, "columns"), h(keys.Team, "team")},
 }
 
 // selectHintKeys are the keys shown in the header while the board is in select mode.
 var selectHintKeys = [][]hint{
-	{{"space", "tick"}, {"x", "delete"}, {"m", "move"}},
-	{{"p", "park"}, {"esc", "back"}},
+	{h(keys.Tick, "tick"), h(keys.Delete, "delete"), h(keys.Move, "move")},
+	{h(keys.Park, "park"), h(keys.Clear, "back")},
 }
 
-// hintsFrom and hintWidth say where the columns of hints start in the header, and how wide each is.
+// hintsFrom and hintWidth say where the columns of hints start in the header, and how wide each is, its
+// key included.
 const (
-	hintsFrom = 46
-	hintWidth = 18
-	hintsGap  = 2 // the spaces kept between the left column and the hints
+	hintsFrom    = 46
+	hintWidth    = 18
+	hintKeyWidth = 8
+	hintsGap     = 2 // the spaces kept between the left column and the hints
 	// labelWidth is the width of a label of the left column, "Board:" and its padding.
 	labelWidth = 7
 )
 
 // scheduleHintKeys are the keys shown in the header of the schedules view.
 var scheduleHintKeys = [][]hint{
-	{{"n", "new"}, {"space", "pause"}, {"c", "catch-up"}, {"r", "run now"}, {"enter", "last task"}, {"x", "delete"}},
-	{{"esc", "back"}, {"?", "help"}},
+	{h(keys.New, "new"), h(keys.Pause, "pause"), h(keys.CatchUp, "catch-up"), h(keys.RunNow, "run now"), h(keys.Open, "last task"), h(keys.Delete, "delete")},
+	{h(keys.Back, "back"), h(keys.Help, "help")},
 }
 
 // reviewHintKeys are the keys shown in the header of the review queue.
 var reviewHintKeys = [][]hint{
-	{{"o", "open"}, {"enter", "task"}},
-	{{"esc", "back"}, {"?", "help"}},
+	{h(keys.OpenChange, "open"), h(keys.Open, "task")},
+	{h(keys.Back, "back"), h(keys.Help, "help")},
 }
 
 // column is the heading of a table column, and whether the column is right-aligned.
@@ -540,24 +547,25 @@ func tableLines(columns []column, widths []int, rows [][]cell, cursor, width int
 func (m model) header() []string { return m.headerWith(nil) }
 
 // hints are the keys the header shows in this view, in columns.
-func (m model) hints() [][]hint {
+func (m model) hints() [][]drawnHint {
+	shown := hintKeys
 	switch {
 	case m.view == viewBoard && m.selecting:
-		return selectHintKeys
+		shown = selectHintKeys
 	case m.view == viewSchedules:
-		return scheduleHintKeys
+		shown = scheduleHintKeys
 	case m.view == viewReview:
-		return reviewHintKeys
+		shown = reviewHintKeys
 	case m.view == viewColumns:
-		return columnsHintKeys
+		shown = columnsHintKeys
 	case m.view == viewEmbed && m.pluginTab != "":
-		return enteredHintKeys
+		shown = enteredHintKeys
 	case m.view == viewEmbed:
-		return embedHintKeys
+		shown = embedHintKeys
 	case m.view == viewBoard && m.pluginTab != "":
-		return watchHintKeys
+		shown = watchHintKeys
 	}
-	return hintKeys
+	return m.drawHints(shown)
 }
 
 // headerWith is the header with lines of its own in place of the key hints and the usage panel, such
@@ -635,9 +643,10 @@ func (m model) headerWith(extra []string) []string {
 				last := n == len(hints)-1 // nothing follows it but the logo: no padding to push that away
 				switch {
 				case i < len(col) && last:
-					row = append(row, c(fmt.Sprintf("%-8s", "<"+col[i].key+">"), key), c(col[i].does, dim))
+					row = append(row, c(col[i].key, key), c(col[i].does, dim))
 				case i < len(col):
-					row = append(row, c(fmt.Sprintf("%-8s", "<"+col[i].key+">"), key), c(fmt.Sprintf("%-10s", col[i].does), dim))
+					does := fmt.Sprintf("%-*s", hintWidth-lipgloss.Width(col[i].key), col[i].does)
+					row = append(row, c(col[i].key, key), c(does, dim))
 				case !last: // a short column
 					row = append(row, c(strings.Repeat(" ", hintWidth), plain))
 				}
@@ -883,7 +892,7 @@ func boxed(title []cell, lines []string, width int) []string {
 }
 
 // describe is the detail view of one task, as returned by GET /api/tasks/{id}.
-func describe(t *api.Task) []cell {
+func describe(t *api.Task, keymap keys.Map) []cell {
 	out := []cell{c(t.Title+"\n\n", bold)}
 	add := func(text string, style lipgloss.Style) { out = append(out, c(text, style)) }
 	label := func(name string) { add(fmt.Sprintf("  %-8s ", name), dim) }
@@ -895,7 +904,7 @@ func describe(t *api.Task) []cell {
 	if persona == "" {
 		persona = "-"
 	}
-	where := map[string]string{"hc": "the board's own tmux, Ctrl-] detaches", "own": "your tmux", "herdr": "Herdr"}[t.Tmux]
+	where := map[string]string{"hc": keymap.Text("the board's own tmux, {Detach} detaches"), "own": "your tmux", "herdr": "Herdr"}[t.Tmux]
 	if where == "" {
 		where = "-"
 	}
@@ -1028,8 +1037,8 @@ var (
 )
 
 // pitchFrame is one frame of the waiting box: the ball leaves the pitcher's hand, then the view
-// follows it and the ground rolls by.
-func pitchFrame(ticks int) string {
+// follows it and the ground rolls by. wayOut says how to leave.
+func pitchFrame(ticks int, wayOut string) string {
 	scroll := max(0, ticks-pitchAnchor)
 	ball := 3 + ticks - scroll
 	figure := pitcher
@@ -1060,7 +1069,7 @@ func pitchFrame(ticks int) string {
 		out.WriteByte('\n')
 	}
 	out.WriteString(bold.Render(fmt.Sprintf("%*d m", pitchWidth-20, ticks*metersPerTick)))
-	out.WriteString(dim.Render("     esc to give up"))
+	out.WriteString(dim.Render("     " + wayOut))
 	return out.String()
 }
 

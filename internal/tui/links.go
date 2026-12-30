@@ -10,10 +10,11 @@ import (
 
 	"github.com/rouxlabs/headcoach/internal/api"
 	"github.com/rouxlabs/headcoach/internal/board"
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 // The detail of a task finds the task ids it names, such as the tasks a coordinator says it created,
-// and links them: tab picks one in turn, enter or a click opens it.
+// and links them: a key picks one in turn, another or a click opens it.
 
 // idPattern finds what may be a task id: a word of 8 hex digits, the short form, or a whole UUID.
 var idPattern = regexp.MustCompile(`\b[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\b`)
@@ -133,7 +134,7 @@ func (m *model) setDetail(cells []cell, self string) {
 	m.drawDetail()
 }
 
-// drawDetail draws the detail again: after a refresh, or when tab picks another link. The link
+// drawDetail draws the detail again: after a refresh, or when a key picks another link. The link
 // picked stays the same id where it can, though the log moved it.
 func (m *model) drawDetail() {
 	was := ""
@@ -166,15 +167,14 @@ func (m *model) drawDetail() {
 	m.links = links
 }
 
-// linkKey handles a key of the detail that is for its links, and tells whether the key was one. Tab
-// and shift+tab pick the next and the previous link, from the ones on screen; enter opens the link
-// picked, escape stops picking.
-func (m *model) linkKey(key string) (tea.Cmd, bool) {
+// linkKey does an action of the detail that is about its links, and tells whether it was one: to pick the
+// next or the previous link, from the ones on screen, to open the link picked, or to stop picking.
+func (m *model) linkKey(action keys.Action) (tea.Cmd, bool) {
 	if len(m.links) == 0 {
 		return nil, false
 	}
 	switch {
-	case key == "tab" && !m.linking:
+	case action == keys.NextLink && !m.linking:
 		m.linking, m.linkAt = true, 0
 		for i, l := range m.links {
 			if len(l.spans) > 0 && l.spans[0].line >= m.detail.YOffset {
@@ -182,7 +182,7 @@ func (m *model) linkKey(key string) (tea.Cmd, bool) {
 				break
 			}
 		}
-	case key == "shift+tab" && !m.linking:
+	case action == keys.PreviousLink && !m.linking:
 		m.linking, m.linkAt = true, len(m.links)-1
 		for i := len(m.links) - 1; i >= 0; i-- {
 			if l := m.links[i]; len(l.spans) > 0 && l.spans[0].line < m.detail.YOffset+m.detail.Height {
@@ -192,13 +192,13 @@ func (m *model) linkKey(key string) (tea.Cmd, bool) {
 		}
 	case !m.linking:
 		return nil, false
-	case key == "tab":
+	case action == keys.NextLink:
 		m.linkAt = (m.linkAt + 1) % len(m.links)
-	case key == "shift+tab":
+	case action == keys.PreviousLink:
 		m.linkAt = (m.linkAt + len(m.links) - 1) % len(m.links)
-	case key == "enter":
+	case action == keys.Choose:
 		return m.jumpTo(m.links[m.linkAt].id), true
-	case key == "esc":
+	case action == keys.Clear:
 		m.linking = false
 	default:
 		return nil, false
@@ -242,8 +242,8 @@ func (m model) linkAtCell(x, y int) int {
 func (m model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.view != viewDetail {
 		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
-			if key := m.buttonAt(msg.X, msg.Y); key != "" {
-				m, cmd, _ := m.musicKey(key)
+			if button := m.buttonAt(msg.X, msg.Y); button != "" {
+				m, cmd, _ := m.musicKey(button)
 				return m, cmd
 			}
 			if m.mouseOn {
@@ -301,14 +301,18 @@ func (m *model) openDetail(t *api.Task) tea.Cmd {
 
 // detailFooter is the line under the detail: its keys, and those of its links.
 func (m model) detailFooter() string {
-	text := " j/k, arrows, pgup/pgdn scroll  g/G top or bottom  escape or q back"
+	text, ids := "", ""
 	switch {
 	case m.linking && m.linkAt < len(m.links):
-		text = " tab/shift+tab next or previous task id  enter opens " + m.links[m.linkAt].text[:8] + "  escape stops"
+		text = " {next_link}/{previous_link} next or previous task id  {choose} opens " + m.links[m.linkAt].text[:8] + "  {clear} stops"
 	case len(m.links) > 0 && m.mouseOn:
-		text = " j/k, arrows, pgup/pgdn scroll  g/G top or bottom  tab or a click: task ids  escape or q back"
+		ids = "{next_link} or a click: task ids  "
 	case len(m.links) > 0:
-		text = " j/k, arrows, pgup/pgdn scroll  g/G top or bottom  tab task ids  escape or q back"
+		ids = "{next_link} task ids  "
 	}
+	if text == "" {
+		text = " {down}/{up}{arrows}, {page_up}/{page_down} scroll  {top}/{bottom} top or bottom  " + ids + "{back*} back"
+	}
+	text = m.keymap.Text(text)
 	return dim.MaxWidth(m.width).Render(text)
 }

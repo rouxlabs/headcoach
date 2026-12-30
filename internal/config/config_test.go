@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 // isolate points every default path into a temporary directory.
@@ -260,5 +262,49 @@ func TestPluginErrors(t *testing.T) {
 		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: error %v, want one with %q", body, err, want)
 		}
+	}
+}
+
+func loadBody(t *testing.T, body string) (*Config, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return Load(path)
+}
+
+func TestKeys(t *testing.T) {
+	cfg, err := loadBody(t, "[keys]\ndetach = \"ctrl-q\"\nattach = [\"e\", \"f3\"]\npin = []\n[[plugins]]\nname = \"Top\"\ncommand = \"top\"\nkey = \"ctrl-n\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for action, want := range map[keys.Action][]keys.Key{
+		keys.Detach: {"ctrl-q"}, keys.Attach: {"e", "f3"}, keys.Pin: {}, keys.Reply: {"r"},
+	} {
+		if got := cfg.Keys.Of(action); !slices.Equal(got, want) {
+			t.Errorf("%s = %q, want %q", action, got, want)
+		}
+	}
+}
+
+// A mistake in the keys names the line and the key.
+func TestKeyErrors(t *testing.T) {
+	plugin := "[[plugins]]\nname = \"Top\"\ncommand = \"top\"\nkey = \"f2\"\n"
+	for body, want := range map[string]string{
+		"mouse = true\n\n[keys] # mine\nattach = \"e\"\ndetatch = \"ctrl-q\"\n": `line 5: "detatch" is not an action`,
+		"[keys]\nattach = [\"e\",\n\"ctrl+x\"]\n":                               `line 2: attach: "ctrl+x" is not a key`,
+		"[profiles]\nattach = \"claude\"\n[keys]\n\"attach\" = \"r\"\n":         `line 4: "r" is the key of both attach and reply`,
+		"keys.attach = \"r\"\n":                                                 `line 1: "r" is the key`,
+		"\nkeys = { attach = \"r\" }\n":                                         `line 2: "r" is the key`,
+		"[keys]\nattach = 3\n":                                                  "3 is not a key",
+		"[keys]\nattach = \"f2\"\n" + plugin:                                    `line 2: "f2" is the key of both attach and the plugin "Top"`,
+	} {
+		if _, err := loadBody(t, body); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: error %v, want one with %q", body, err, want)
+		}
+	}
+	if _, err := loadBody(t, "[keys]\nattach = 3\n"); err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Errorf("a key that is no text: %v", err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/rouxlabs/headcoach/internal/client"
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/spotify"
 )
 
@@ -113,7 +114,7 @@ func TestEqualizerDancesWhilePlaying(t *testing.T) {
 func TestMusicKeys(t *testing.T) {
 	m, pressed := musicModel(t, song)
 	for _, key := range []string{"<", "=", ">"} {
-		next, cmd := m.boardKey(key)
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
 		m = next.(model)
 		if cmd == nil {
 			t.Fatalf("%s pressed nothing", key)
@@ -136,7 +137,7 @@ func TestMusicKeys(t *testing.T) {
 func TestMusicKeysOff(t *testing.T) {
 	m, _ := musicModel(t, song)
 	m.player = nil
-	if _, _, took := m.musicKey("="); took {
+	if _, _, took := m.musicKey(keys.PlayPause); took {
 		t.Error("= steers a player the config did not turn on")
 	}
 }
@@ -144,7 +145,7 @@ func TestMusicKeysOff(t *testing.T) {
 func TestMusicKeyTellsWhySpotifyIsSilent(t *testing.T) {
 	m, _ := musicModel(t, spotify.Track{})
 	m.music.err = errors.New("not authorized")
-	m, _, _ = m.musicKey(">")
+	m, _, _ = m.musicKey(keys.NextTrack)
 	if !strings.Contains(m.notice, "not authorized") {
 		t.Errorf("notice %q", m.notice)
 	}

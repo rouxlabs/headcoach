@@ -10,6 +10,7 @@ Stay on the board while you work in a session: with `embed = true`, `a` opens th
 
 ### Added
 
+- a `[keys]` table in the config gives the actions of the terminal board keys of your own, such as `detach = "ctrl-q"` to leave a session where `Ctrl-]` is hard to type, or `attach = ["a", "enter"]` with `open = "i"`; the help, the header and `hc help` show your keys, `hc config keys` lists every action, and a mistake is told with its line; run `hc restart` after a change of the key that leaves a session
 - `[[plugins]]` in the config, each with a `name` and a `command`, adds tabs to the terminal board: a tab draws its command live inside the board's frame while `[` and `]` still switch tabs, `a` or `enter` enters it, and `Ctrl-]` gives the keys back to the board; the command starts at the first visit of its tab, runs on when the tab is left, starts again when it has left by itself, and ends with the board; an optional `status` command shows its first line on the tab
 - `graphics = true` in a `[[plugins]]` entry passes the images its command draws with the kitty graphics protocol on to your terminal, such as kitty; the command finds `HC_GRAPHICS=kitty` in its environment; in tmux, set `allow-passthrough on`
 - `enter = true` in a `[[plugins]]` entry enters the plugin as soon as the board lands on its tab, without `a`; press `Ctrl-]` before `[` or `]` to walk on

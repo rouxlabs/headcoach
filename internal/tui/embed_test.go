@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/tmux"
 )
 
@@ -215,7 +216,7 @@ func TestEmbedOnlyWhenAsked(t *testing.T) {
 	}
 	// The hint tmux shows on entry is left out, from a sub-agent's row too: the frame says how to leave.
 	hinted := live
-	hinted.Attach = tmux.AttachCommand("%1", "/tmp/sock")
+	hinted.Attach = tmux.AttachCommand("%1", "/tmp/sock", keys.Map{})
 	for _, fromAgent := range []bool{false, true} {
 		msg, _ := m.attach(hinted, fromAgent)().(embedMsg)
 		if want := tmux.AttachQuiet("%1", "/tmp/sock"); strings.Join(msg.argv, " ") != strings.Join(want, " ") {

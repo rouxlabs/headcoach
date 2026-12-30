@@ -44,7 +44,7 @@ func cmdServe(e *env, p parsed) error {
 	defer st.Close()
 	closeState(cfg)
 
-	tm := &tmux.Client{}
+	tm := &tmux.Client{Keys: cfg.Keys}
 	if cfg.PrivateTmux {
 		// Sessions already open get the keys of this version, such as the switcher of recent tasks.
 		exe, _ := os.Executable()

@@ -9,6 +9,7 @@ import (
 	"github.com/rouxlabs/headcoach/internal/api"
 	"github.com/rouxlabs/headcoach/internal/board"
 	"github.com/rouxlabs/headcoach/internal/format"
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 // teamMsg carries the coordinator view, after a poll.
@@ -22,10 +23,10 @@ var teamColumns = []column{
 	{"TASK", false}, {"STATE", false}, {"IDLE", true}, {"QUEUE", false}, {"TITLE", false}, {"WHERE IT STANDS", false},
 }
 
-const teamHelp = `j / k, arrows   move the cursor
-g / G           go to the top or the bottom
-enter           show the task on the board
-esc or q        back to the board
+const teamHelp = `{down} / {up}{arrows}	move the cursor
+{top} / {bottom}	go to the top or the bottom
+{open}	show the task on the board
+{back*}	back to the board
 
 A coordinator's view: the tasks it drives, at any depth, and what waits on you among them. A task
 waits on you in Needs me, in Review, or when its handoff file has a "- on you:" line under Waiting.
@@ -40,7 +41,7 @@ func (m model) loadTeam() tea.Cmd {
 	}
 }
 
-// teamOf is the coordinator w shows for a task: the task itself when it drives others, else its parent.
+// teamOf is the coordinator the coordinator view shows for a task: the task itself when it drives others, else its parent.
 func (m model) teamOf(t *api.Task) string {
 	for i := range m.tasks {
 		if m.tasks[i].Parent == t.ID {
@@ -88,25 +89,25 @@ func (m model) deleteOrder(ids []string) string {
 	return " with " + format.Counted(len(more), "more task") + " under them"
 }
 
-// teamKey handles a key on the coordinator view.
-func (m model) teamKey(key string) (tea.Model, tea.Cmd) {
+// teamKey does an action on the coordinator view.
+func (m model) teamKey(action keys.Action) (tea.Model, tea.Cmd) {
 	members := m.team.Members
-	switch key {
-	case "Q":
+	switch action {
+	case keys.Quit:
 		return m, tea.Quit
-	case "esc", "q", "w":
+	case keys.Back:
 		m.view = viewBoard
-	case "j", "down":
+	case keys.Down:
 		m.teamCursor = min(m.teamCursor+1, len(members)-1)
-	case "k", "up":
+	case keys.Up:
 		m.teamCursor = max(m.teamCursor-1, 0)
-	case "g", "home":
+	case keys.Top:
 		m.teamCursor = 0
-	case "G", "end":
+	case keys.Bottom:
 		m.teamCursor = max(0, len(members)-1)
-	case "?":
-		m.note("Coordinator keys (any key closes)", teamHelp, nil)
-	case "enter":
+	case keys.Help:
+		m.note("Coordinator keys (any key closes)", m.keymap.Sheet(helpWidth, teamHelp), nil)
+	case keys.Open:
 		if m.teamCursor < len(members) {
 			m.view, m.jump = viewBoard, members[m.teamCursor].ID
 			m.rebuild()

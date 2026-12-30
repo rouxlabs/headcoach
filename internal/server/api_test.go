@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/rouxlabs/headcoach/internal/config"
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/store"
 	"github.com/rouxlabs/headcoach/internal/tmux"
 	"github.com/rouxlabs/headcoach/internal/transcript"
@@ -1061,7 +1062,7 @@ func TestStartOpensASessionInTheBoardServer(t *testing.T) {
 	eq(t, sess.Env, []string{"HC_TASK=" + id, "HC_URL=http://127.0.0.1:7337", "HC_STATE_DIR=" + config.StateDir(), "HC_HANDOFF=" + f.cfg.HandoffPath(id)})
 	eq(t, []any{task.data["live"], task.data["state"]}, []any{true, "running"})
 	var attach []any
-	for _, word := range tmux.AttachCommand("%0", socket) {
+	for _, word := range tmux.AttachCommand("%0", socket, keys.Map{}) {
 		attach = append(attach, word)
 	}
 	eq(t, task.data["attach"], attach)

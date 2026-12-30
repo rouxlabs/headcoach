@@ -243,7 +243,7 @@ func TestMouseOffByDefault(t *testing.T) {
 	if _, cmd := m.Update(diffDoneMsg{}); !enabled(cmd) {
 		t.Error("the board did not take the mouse back after a diff")
 	}
-	if !strings.Contains(help, "tab             in an open task") || !strings.Contains(help, "mouse = true") {
+	if shown := defaultHelp(); !strings.Contains(shown, "tab             in an open task") || !strings.Contains(shown, "mouse = true") {
 		t.Error("the help does not list tab and the mouse setting")
 	}
 }

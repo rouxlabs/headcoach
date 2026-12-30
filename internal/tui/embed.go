@@ -23,6 +23,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/creack/pty"
 
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/tmux"
 )
 
@@ -101,11 +102,10 @@ func startEmbed(taskID string, argv, env []string, dir string, cols, rows int, i
 
 // withoutHint drops the way out tmux shows on entry from an attach command: the board's frame says it.
 func withoutHint(command []string) []string {
-	n := len(command)
-	if n < 5 || command[n-5] != ";" || command[n-4] != "display-message" || command[n-1] != tmux.DetachHint {
+	if !tmux.Hinted(command) {
 		return command
 	}
-	return command[:n-5]
+	return command[:len(command)-tmux.HintWords]
 }
 
 // embedEnv is the environment of an embedded attach: the terminal it runs in is the board's virtual
@@ -377,16 +377,13 @@ func (s *embedded) lines() []string {
 	return strings.Split(screen, "\n")
 }
 
-// key sends a key to the session. It returns false for Ctrl-], the key that leaves it.
-func (s *embedded) key(msg tea.KeyMsg) bool {
-	if msg.Type == tea.KeyCtrlCloseBracket {
-		return false
-	}
+// key sends a key to the session.
+func (s *embedded) key(msg tea.KeyMsg) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if msg.Paste {
 		s.emu.Paste(string(msg.Runes))
-		return true
+		return
 	}
 	prefix := ""
 	if msg.Alt {
@@ -407,7 +404,6 @@ func (s *embedded) key(msg tea.KeyMsg) bool {
 			s.emu.SendKey(k)
 		}
 	}
-	return true
 }
 
 // specialKeys are the keys that send a sequence, which the virtual terminal encodes for the modes
@@ -593,7 +589,7 @@ func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 		if m.session == nil || m.view != viewEmbed {
 			return m, nil, false
 		}
-		if !m.session.key(msg) {
+		if m.keymap.Is(keys.Detach, keyOf(msg)) {
 			if m.session.plugin != "" {
 				m.view = viewBoard // the keys are the board's again, the command runs on
 				return m, nil, true
@@ -602,6 +598,7 @@ func (m model) embedUpdate(msg tea.Msg) (_ model, _ tea.Cmd, took bool) {
 			m, cmd := m.leaveEmbed()
 			return m, cmd, true
 		}
+		m.session.key(msg)
 		return m, nil, true
 	case tea.MouseMsg:
 		if m.session == nil || m.view != viewEmbed {
@@ -722,12 +719,14 @@ func sessionBox(frame lipgloss.Style, title []cell, footer, lines []string, widt
 	return append(out, foot+frame.Render(strings.Repeat("─", max(0, inner-used))+"┘"))
 }
 
-// wayOut is what <ctrl-]> does in a frame, as its bottom line says it.
-func (m model) wayOut() string {
+// wayOut is the key that leaves a frame, as its bottom line shows it.
+func (m model) wayOut() drawnHint {
+	does := "back to the board"
 	if m.pluginTab != "" {
-		return " board keys"
+		does = "board keys"
 	}
-	return " back to the board"
+	out, _ := m.draw(h(keys.Detach, does), 0, 0)
+	return out
 }
 
 // jumpHint is a key of a plugin as the bottom line of a frame shows it, and what it does there.
@@ -764,11 +763,20 @@ func (m model) embedView() string {
 	var title []cell
 	key := stateStyles["running"]
 	border := key
-	bottom := []cell{c("<ctrl-]>", key), c(m.wayOut(), dim)}
+	out := m.wayOut()
+	bottom := []cell{c(out.key, key), c(out.does, dim)}
 	if plugin != "" {
 		if m.view != viewEmbed {
 			border = dim
-			bottom = []cell{c("<a>", key), c(" enter  ", dim), c("<[ ]>", key), c(" tabs", dim)}
+			bottom = nil
+			for _, one := range []hint{h(keys.Attach, "enter"), tabsHint} {
+				if d, ok := m.draw(one, 0, 0); ok {
+					if len(bottom) > 0 {
+						bottom = append(bottom, c("  ", dim))
+					}
+					bottom = append(bottom, c(d.key, key), c(d.does, dim))
+				}
+			}
 		}
 		title = []cell{c(plugin, stateStyles["parked"].Bold(true))}
 		lines = append(m.header(), plain.MaxWidth(m.width).Render(render(m.tabCells())))

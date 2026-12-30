@@ -824,7 +824,7 @@ func (s *Server) view(task *store.Task, detail bool) (*api.Task, error) {
 		out.Pane, out.Tmux = sess.Pane, "own"
 		if s.private(sess) {
 			out.Tmux = "hc"
-			out.Attach = tmux.AttachCommand(sess.Pane, sess.Socket)
+			out.Attach = tmux.AttachCommand(sess.Pane, sess.Socket, s.cfg.Keys)
 		}
 	}
 	if latest != nil {

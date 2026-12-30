@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rouxlabs/headcoach/internal/keys"
 )
 
 // fakeHerdr puts a herdr on PATH that logs its socket and arguments, one call per line, and prints answer.
@@ -116,14 +118,14 @@ while read -r line; do echo "got:$line"; echo "$line" >> ` + seen + `; done
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 	t.Setenv("HERDR_PANE_ID", "w9:p9")
-	keys, typing, err := os.Pipe()
+	input, typing, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer typing.Close()
 	var screen strings.Builder
-	a := NewAttach(AttachCommand("w1:p2", "/run/h.sock"))
-	a.SetStdin(keys)
+	a := NewAttach(AttachCommand("w1:p2", "/run/h.sock"), []keys.Key{"ctrl-]"})
+	a.SetStdin(input)
 	a.SetStdout(&screen)
 	done := make(chan error, 1)
 	go func() { done <- a.Run() }()
@@ -153,6 +155,21 @@ while read -r line; do echo "got:$line"; echo "$line" >> ` + seen + `; done
 	}
 }
 
+// The keys of the config leave in the forms Herdr has the terminal send, and the default one goes in.
+func TestBeforeDetachWithOtherKeys(t *testing.T) {
+	way := keys.Pattern([]keys.Key{"ctrl-q", "f4"})
+	for in, want := range map[string]string{"ab\x11c": "ab", "a\x1b[113;5ub": "a", "a\x1bOS": "a", "a\x1b[1;1:1S": "a"} {
+		if got, detach := BeforeDetach([]byte(in), way); string(got) != want || !detach {
+			t.Errorf("BeforeDetach(%q) = %q, %v", in, got, detach)
+		}
+	}
+	for _, in := range []string{"\x1d", "\x1b[93;5u", "q"} {
+		if got, detach := BeforeDetach([]byte(in), way); string(got) != in || detach {
+			t.Errorf("BeforeDetach(%q) = %q, %v", in, got, detach)
+		}
+	}
+}
+
 func TestBeforeDetach(t *testing.T) {
 	for _, c := range []struct {
 		in, want string
@@ -168,7 +185,7 @@ func TestBeforeDetach(t *testing.T) {
 		{"\x1b[93;5:3u", "\x1b[93;5:3u", false},
 		{"\x1b[93;6u", "\x1b[93;6u", false},
 	} {
-		got, detach := BeforeDetach([]byte(c.in))
+		got, detach := BeforeDetach([]byte(c.in), keys.Pattern([]keys.Key{"ctrl-]"}))
 		if string(got) != c.want || detach != c.detach {
 			t.Errorf("BeforeDetach(%q) = %q, %v", c.in, got, detach)
 		}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/rouxlabs/headcoach/internal/herdr"
+	"github.com/rouxlabs/headcoach/internal/keys"
 	"github.com/rouxlabs/headcoach/internal/tmux"
 )
 
@@ -179,15 +180,27 @@ func TestAttachGoesThroughHerdrUnlessTmuxHasTheSession(t *testing.T) {
 	f.hook("UserPromptSubmit", "s1", obj{"prompt": "again"}, "X-Tmux-Pane", "%0", "X-Tmux-Socket", f.cfg.TmuxSocket())
 	task = f.get("/api/tasks/" + id).data
 	want := []any{}
-	for _, word := range tmux.AttachCommand("%0", f.cfg.TmuxSocket()) {
+	for _, word := range tmux.AttachCommand("%0", f.cfg.TmuxSocket(), keys.Map{}) {
 		want = append(want, word)
 	}
 	eq(t, []any{task["tmux"], task["attach"]}, []any{"hc", want})
 }
 
-func TestAttachFromThePhoneToHerdrLeavesOnCtrlBracket(t *testing.T) {
+func TestAttachFromThePhoneToHerdrLeavesOnItsKeys(t *testing.T) {
+	keymap, err := keys.Read(map[string][]string{"detach": {"ctrl-q"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	phoneLeavesHerdr(t, keys.Map{}, "\x1d")
+	phoneLeavesHerdr(t, keymap, "\x1b[113;5u")
+	phoneLeavesHerdr(t, keymap, "\x1d") // the button of an app
+}
+
+func phoneLeavesHerdr(t *testing.T, keymap keys.Map, leave string) {
+	t.Helper()
 	t.Setenv("HERDR_PANE_ID", "w9:p9") // the daemon's own pane, when it runs in one
 	f := newPrivate(t)
+	f.cfg.Keys = keymap
 	id, socket := f.inHerdr()
 	a := &attached{t: t, f: f, id: id, commands: make(chan []string, 1),
 		want: herdr.AttachCommand("w1:p2", socket)}
@@ -205,7 +218,7 @@ func TestAttachFromThePhoneToHerdrLeavesOnCtrlBracket(t *testing.T) {
 	a.mustSee("pane=[]")
 	a.send("hello\n")
 	a.mustSee("got:hello")
-	a.send("bye\x1d")
+	a.send("bye" + leave)
 	err := a.waitFor("never shown")
 	eq(t, websocket.CloseStatus(err), websocket.StatusNormalClosure)
 	var closed websocket.CloseError
